@@ -1,12 +1,13 @@
 # Builds
 
 Rust is pinned in `rust-toolchain.toml`. Install rustup first. Release scripts use explicit target triples and copy the executable from `target/<triple>/release/` into `dist/`.
+Build and packaging scripts also require Python 3.11+ (`python3` on Linux/macOS, `python` on Windows).
 
 - Linux x86_64: `./scripts/build.sh`. Uses X11/Wayland and tiny-skia software rendering by default. Ubuntu build dependencies: `sudo apt install build-essential pkg-config libx11-dev libxi-dev libxrandr-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libegl1-mesa-dev libgl1-mesa-dev`. GPU libraries are needed only by the optional GPU configuration and native windowing dependencies. No WebKitGTK or GTK is required.
 - macOS Apple Silicon: `xcode-select --install`, then `./scripts/build.sh`. The app bundle targets macOS 11+.
 - Windows x86_64: install Visual Studio Build Tools with Desktop development with C++, then run `./scripts/build.ps1` in PowerShell. Use the native Windows Codex CLI.
 
-The app uses an installed Codex CLI. It is not bundled. Run `codex login` first. On Windows, complete Codex's first-run sandbox setup in the terminal. If CLI discovery fails, set `CODEX_MINI_CODEX` or its path in Mini's global settings.
+The app uses an installed Codex CLI. It is not bundled. Sign in from Mini on launch or run `codex login` beforehand. On Windows, complete Codex's first-run sandbox setup in the terminal. If CLI discovery fails, set `CODEX_MINI_CODEX` or its path in Mini's global settings.
 
 ## CI
 
@@ -27,7 +28,7 @@ A tag must match the package version and point to a commit on `main`. The workfl
 
 Windows builds statically link the MSVC runtime. No separate Visual C++ runtime installation is required. Windows builds are unsigned. macOS bundles are ad-hoc signed, not Developer ID signed or notarized. OS security prompts may appear. Distribution signing needs the maintainer's certificates; none are stored in this repository.
 
-Release scripts remap compiler-generated source/home paths to generic build paths. The publication gate checks source, HEAD's commit identities and historical blobs, and release binaries without printing matched sensitive values:
+Release scripts remap compiler-generated source/home paths to generic build paths. The publication gate checks source, all commit identities and credential formats in blobs reachable from HEAD, and release binaries without printing matched sensitive values:
 
 ```sh
 python scripts/check-publication.py --history --binary ./dist/codex-mini

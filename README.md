@@ -23,7 +23,7 @@ your OpenAI account terms and usage limits.
 
 ## Build
 
-Rust. [Codex CLI](https://github.com/openai/codex). The default build uses software rendering with X11 or Wayland on Linux. No WebView or GPU is required.
+Rust (pinned in `rust-toolchain.toml`), Python 3.11+, and [Codex CLI](https://github.com/openai/codex). The default build uses software rendering with X11 or Wayland on Linux. No WebView or GPU is required.
 
 Linux / macOS (Apple Silicon):
 
@@ -42,7 +42,7 @@ Windows, PowerShell:
 ## Use
 
 Install Codex CLI. Mini connects on launch and offers browser sign-in when needed. Pick a project to switch its working folder; project instructions are optional.
-Choose the model in the chat header and change effort from the composer's sliders button.
+Choose the model in a new chat's header and change effort from the composer's sliders button.
 The default 900 × 600 window opens in the center of the desktop, fitting within
 80% of the monitor on smaller or high-DPI screens. Drag the native title bar to move it.
 Drag the navigation divider to adjust its width. Narrow windows and zoomed views
@@ -68,7 +68,7 @@ Closing the window keeps work running; reopen it from the system tray (macOS: me
 On Linux, launching Mini again brings the existing window forward instead of starting another backend.
 Use the chat header's `···` → Quit to stop it. Follow-up questions also send a system notification,
 even when another request is pending or Auto-accept is on.
-Task notifications can be switched off in Settings.
+Task notifications can be switched off under Settings → Notifications.
 Settings: English / Korean. Light / dark.
 
 Folded command logs, Markdown replies, on-demand history, a task queue (one concurrent task by default), and on-demand process resource diagnostics.

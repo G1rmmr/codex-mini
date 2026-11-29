@@ -9,7 +9,7 @@ $staging = [IO.Path]::GetFullPath((Join-Path $stagingRoot ([Guid]::NewGuid().ToS
 $package = Join-Path $staging $name
 New-Item -ItemType Directory -Path $package -Force | Out-Null
 try {
-    Copy-Item dist/codex-mini.exe,dist/THIRD_PARTY_LICENSES.html,dist/BUILD_INFO.json,dist/LICENSES_INFO.json,LICENSE,README.md,THIRD_PARTY_NOTICES.md $package
+    Copy-Item dist/codex-mini.exe,dist/THIRD_PARTY_LICENSES.html,dist/BUILD_INFO.json,dist/LICENSES_INFO.json,LICENSE,README.md,DESIGN.md,THIRD_PARTY_NOTICES.md $package
     Copy-Item licenses,docs $package -Recurse
     Compress-Archive -Path $package -DestinationPath "dist/$name.zip" -Force
     python scripts/check-publication.py --archive "dist/$name.zip"

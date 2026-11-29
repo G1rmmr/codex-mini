@@ -19,7 +19,7 @@ Windows builds are unsigned. macOS bundles are ad-hoc signed, not notarized.
 
 ## Run from source
 
-Rust 1.92+. X11 or Wayland. The default build uses tiny-skia software rendering. [Codex CLI](https://github.com/openai/codex).
+Use the Rust toolchain pinned in `rust-toolchain.toml` and Python 3.11+. Linux supports X11 or Wayland. The default build uses tiny-skia software rendering. [Codex CLI](https://github.com/openai/codex).
 Protocol diagnostics checked with CLI 0.160.1 and 0.169.0-alpha.11.1.
 
 ```sh
@@ -76,13 +76,13 @@ Pretendard Regular and Bold are embedded for consistent Korean and English text 
 
 - Replies render basic Markdown, including lists, links and code blocks. The copy icon copies the complete retained message. The source icon opens read-only selectable text. Hover either icon for its label.
 - Command logs and diffs start collapsed. Expand only the output you need; failures show a short tail. Display text remains bounded to 64 KiB per item, 160 items and 2 MiB per conversation. This does not delete Codex session files.
-- Initially only 40 retained messages are laid out. **Show earlier messages** reveals another batch. **Load earlier history** fetches another 20 turns only when requested. Older pages keep a bounded window; **Latest** reloads recent history. This is separate from model context compaction.
+- Initially only 40 retained messages are laid out. **Show more** reveals another batch. **Earlier messages** fetches another 20 turns only when requested. Older pages keep a bounded window; the down-arrow button (**Latest messages**) reloads recent history. This is separate from model context compaction.
 - Settings defaults to **one concurrent task**. New turns in other chats wait in FIFO order; follow-ups to the running turn still go through immediately. Canceling a queued turn restores its text. The queue is in memory, not a persistent job service. Context compaction also waits for an execution slot.
 - A queued turn keeps its submitted model and effort. Project instructions and per-project options are read when its new conversation starts.
 - Status shows whether the chat is connecting, working, compacting or waiting for input, plus elapsed time and the active command. **Stop** interrupts the current turn.
 - **Usage** in the chat header shows account quota windows, reset countdowns, current context and the current/latest turn's input, cached input, output and reasoning tokens. Values update when the CLI sends usage/limit events; token counts are not estimated from streamed text. **Refresh** requests account limits without a model call. **View history** includes running background chats and completed records; JSON export includes the observed live records without duplicates. Unsupported/missing limits remain unknown rather than showing a made-up allowance.
 - **Resources** separates the GUI, its Codex backends and child tools. CPU/RSS are sampled by a worker only while this panel is visible, every two seconds. The first CPU sample is a baseline; per-process CPU can exceed 100% when multiple cores are used. The panel also shows recent transport/desktop diagnostics.
-- Protocol wake-ups are bounded and coalesced to roughly 30 updates/second. Input events remain immediate. The async executor uses one worker. Idle chat has no application polling timer. Usage clocks run only while their view is visible; there is no recurring quota network poll. A visible focused editor can still redraw its caret; hidden windows skip Markdown parsing and UI layout.
+- Protocol wake-ups are bounded and coalesced to roughly 30 updates/second. Input events remain immediate. The async executor uses one worker. An idle chat has no application polling timer. Elapsed-time clocks run for visible active chats or usage views; quota reset countdowns update while the usage view is visible. There is no recurring quota network poll. A visible focused editor can still redraw its caret; hidden windows skip Markdown parsing and UI layout.
 - Composer typing, Korean IME preedit, caret movement and scrolling do not rescan Markdown or request automatic history scrolling. Unchanged message widgets are retained until their content, expansion, theme or zoom changes; the renderer still handles window resizing. Backend event draining yields after four milliseconds per conversation so stream bursts leave time for input.
 - Korean composing syllables are displayed underlined before commit. A small patch to the bundled winit 0.30.13 keeps the X11 composition session alive across syllable commits, so subsequent Fcitx Hangul preedit updates are delivered immediately.
 - The default release contains the software renderer. Build with `--features gpu` on Linux/macOS or `-Gpu` in PowerShell to include wgpu. The optional GPU build can use `ICED_BACKEND=tiny-skia` for software rendering. Compare both renderers on your actual Linux machine; neither is universally faster.
@@ -96,7 +96,7 @@ On Linux, launching Mini a second time activates the existing window, including 
 - macOS: the menu-bar status icon and its Open / Quit menu. Notifications use the system AppleScript notification service; allow notifications for the script notification sender in macOS settings if needed.
 - Linux: a StatusNotifierItem in the desktop panel (for example LXQt or KDE), with native desktop notifications over the session D-Bus. The Linux build does not require GTK. If there is no compatible tray host, closing minimizes the window so it can still be restored from the taskbar.
 
-**Settings → Task notifications** controls completion, failure and approval-required notifications. Notification contents include the project name and state. Completion is reported once per task; automatic context compaction does not send a completion alert. OS notification permissions and Do Not Disturb still apply.
+**Settings → Notifications** controls completion, failure, approval and question notifications. Completion and failure notifications include the project name and state; approval and question notifications ask you to check the app. Completion is reported once per task; automatic context compaction does not send a completion alert. OS notification permissions and Do Not Disturb still apply.
 
 To stop the app, choose **Quit** in the header's `···` menu or **Quit app** in the tray menu. Quitting during work asks for confirmation, then stops that app's Codex process. Hiding the window does not disconnect or restart Codex. Background work lasts for the current login session; this is not a boot-time service.
 
@@ -108,9 +108,9 @@ dbus-run-session -- env CODEX_MINI_PRIVATE_BUS_TEST=1 cargo test --locked native
 
 ## Spend less. Maybe.
 
-Open `설정` → `사용량·절약` (Settings → Usage / Savings).
+Open `설정` (Settings) for the current project's reasoning effort, skill, MCP and RTK options. Open `사용량` (Usage) from the sidebar, Settings or chat menu for token records.
 
-- Actual input, cached input, output and reasoning counts. Last 200 turns. JSON export to clipboard.
+- Actual input, cached input, output and reasoning counts. Up to 200 recent records, including running chats. **Copy JSON** exports the displayed records to the clipboard.
 - Per-project reasoning effort. Start with `medium`. Raise it for difficult work.
 - Exclude unused skills and MCP servers. New chats pick up the changes.
 - Optional RTK filter. Plain `cargo test`, `clippy`, `build`, `check` commands only.
@@ -121,7 +121,7 @@ Open `설정` → `사용량·절약` (Settings → Usage / Savings).
 
 The automatic RTK hook supports Bash on Linux and macOS. It is unavailable on Windows.
 
-Restart Mini. Tick `Cargo 로그 필터 (RTK)` in Usage / Savings. Start a new chat.
+Restart Mini. In Settings, tick `Cargo 로그` → `RTK 필터` (Cargo output → RTK filter) under the current project. Start a new chat.
 The installer pins RTK OSS 1.2.0 and checks its SHA-256.
 
 RTK may omit useful detail. Follow its recovery hint where available, or disable the filter and rerun.

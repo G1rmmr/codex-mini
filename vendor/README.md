@@ -1,7 +1,8 @@
 # Local dependency patches
 
-`winit/` is the unchanged crates.io winit 0.30.13 source (Apache-2.0), except
-for the following X11 IME fix in `src/platform_impl/linux/x11/event_processor.rs`:
+`winit/` is based on the crates.io winit 0.30.13 source (Apache-2.0), with the
+X11 IME changes described here and under **X11 forwarded key ordering** below.
+In `src/platform_impl/linux/x11/event_processor.rs`:
 
 - Do not clear `is_composing` on an XIM commit. Fcitx Hangul can commit a
   completed syllable while retaining the same preedit session. Clearing the

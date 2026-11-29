@@ -19,7 +19,7 @@ package="$staging/$name"
 mkdir -p "$package" dist
 # The notice file is generated for this target by cargo-about. Fail if absent.
 cp dist/THIRD_PARTY_LICENSES.html "$package/"
-cp dist/BUILD_INFO.json dist/LICENSES_INFO.json LICENSE README.md THIRD_PARTY_NOTICES.md "$package/"
+cp dist/BUILD_INFO.json dist/LICENSES_INFO.json LICENSE README.md DESIGN.md THIRD_PARTY_NOTICES.md "$package/"
 cp -R licenses docs "$package/"
 mkdir -p "$package/scripts"
 cp scripts/install-rtk.sh "$package/scripts/"

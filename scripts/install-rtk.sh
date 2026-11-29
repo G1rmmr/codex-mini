@@ -23,4 +23,4 @@ mkdir -p "$app_dir/dist"
 install -m 755 "$staging/rtk" "$app_dir/dist/rtk.new"
 mv "$app_dir/dist/rtk.new" "$app_dir/dist/rtk"
 install -m 644 "$staging/LICENSE" "$app_dir/dist/RTK-LICENSE"
-printf '%s\n' 'RTK installed. Restart Mini. Enable Cargo log filtering under Usage / Savings.'
+printf '%s\n' 'RTK installed. Restart Mini. Enable Cargo output > RTK filter in Settings for the current project.'
