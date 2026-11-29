@@ -14,32 +14,22 @@ pub fn home_dir() -> Option<PathBuf> {
 
 pub fn settings_dir() -> Option<PathBuf> {
     if let Some(path) = nonempty("XDG_CONFIG_HOME") {
-        return Some(app_settings_dir(PathBuf::from(path)));
+        return Some(PathBuf::from(path).join("codex-mini"));
     }
     #[cfg(windows)]
     {
         nonempty("APPDATA")
             .map(PathBuf::from)
             .or_else(|| home_dir().map(|p| p.join("AppData/Roaming")))
-            .map(app_settings_dir)
+            .map(|p| p.join("codex-mini"))
     }
     #[cfg(target_os = "macos")]
     {
-        home_dir().map(|p| app_settings_dir(p.join("Library/Application Support")))
+        home_dir().map(|p| p.join("Library/Application Support/codex-mini"))
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        home_dir().map(|p| app_settings_dir(p.join(".config")))
-    }
-}
-
-fn app_settings_dir(base: PathBuf) -> PathBuf {
-    let current = base.join("moru");
-    let legacy = base.join("codex-mini");
-    if !current.exists() && legacy.is_dir() {
-        legacy
-    } else {
-        current
+        home_dir().map(|p| p.join(".config/codex-mini"))
     }
 }
 
@@ -82,29 +72,5 @@ pub fn attach_console() {
         windows_sys::Win32::System::Console::AttachConsole(
             windows_sys::Win32::System::Console::ATTACH_PARENT_PROCESS,
         );
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn renamed_app_reuses_legacy_settings_until_a_new_profile_exists() {
-        let base = std::env::temp_dir().join(format!(
-            "moru-settings-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&base).unwrap();
-        assert_eq!(app_settings_dir(base.clone()), base.join("moru"));
-        std::fs::create_dir(base.join("codex-mini")).unwrap();
-        assert_eq!(app_settings_dir(base.clone()), base.join("codex-mini"));
-        std::fs::create_dir(base.join("moru")).unwrap();
-        assert_eq!(app_settings_dir(base.clone()), base.join("moru"));
-        std::fs::remove_dir_all(base).unwrap();
     }
 }

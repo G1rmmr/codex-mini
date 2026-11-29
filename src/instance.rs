@@ -31,9 +31,9 @@ pub struct Guard {
 }
 
 #[cfg(target_os = "linux")]
-const NAME: &str = "io.github.moru.Application";
+const NAME: &str = "io.github.codexmini.Application";
 #[cfg(target_os = "linux")]
-const PATH: &str = "/io/github/moru/Application";
+const PATH: &str = "/io/github/codexmini/Application";
 
 #[cfg(target_os = "linux")]
 struct Service {
@@ -41,7 +41,7 @@ struct Service {
     wake: Wake,
 }
 #[cfg(target_os = "linux")]
-#[zbus::interface(name = "io.github.moru.Application")]
+#[zbus::interface(name = "io.github.codexmini.Application")]
 impl Service {
     fn activate(&self) {
         self.activation.show(&self.wake);
@@ -72,10 +72,10 @@ pub fn acquire(activation: Activation, wake: Wake) -> Result<Launch, String> {
             let proxy = Proxy::new(&connection, NAME, PATH, NAME).map_err(|e| e.to_string())?;
             proxy
                 .call::<_, _, ()>("Activate", &())
-                .map_err(|e| format!("기존 Moru 창을 열지 못했습니다: {e}"))?;
+                .map_err(|e| format!("기존 Codex Mini 창을 열지 못했습니다: {e}"))?;
             Ok(Launch::Activated)
         }
-        Ok(RequestNameReply::InQueue) => Err("Moru 실행 상태를 확인하지 못했습니다.".into()),
+        Ok(RequestNameReply::InQueue) => Err("Codex Mini 실행 상태를 확인하지 못했습니다.".into()),
         Err(error) => Err(error.to_string()),
     }
 }

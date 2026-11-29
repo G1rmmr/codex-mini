@@ -1,4 +1,4 @@
-// Modified by Moru contributors: expose the deferred XIM cursor queue. Apache-2.0.
+// Modified by Codex Mini contributors: expose the deferred XIM cursor queue. Apache-2.0.
 // Important: all XIM calls need to happen from the same thread!
 
 mod callbacks;

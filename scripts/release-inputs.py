@@ -36,7 +36,7 @@ def license_inputs():
 
 def record_build(binary):
     data = {
-        'name': 'moru',
+        'name': 'codex-mini',
         'version': tomllib.loads((ROOT / 'Cargo.toml').read_text())['package']['version'],
         'binary_sha256': digest(binary),
         'source_sha256': source_digest(),

@@ -45,7 +45,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return ui::run(settings, "unused".into(), Some(output.into()), None);
     }
     let mut settings = state::Settings::load();
-    let mut binary = std::env::var("MORU_CODEX").unwrap_or_else(|_| {
+    let mut binary = std::env::var("CODEX_MINI_CODEX").unwrap_or_else(|_| {
         if settings.codex_binary.is_empty() {
             platform::codex_binary()
         } else {
@@ -69,7 +69,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "-h" | "--help" => {
                 println!(
-                    "Moru — lightweight native Codex GUI\n\n  moru [--cwd FOLDER] [--codex EXECUTABLE]\n  moru --diagnose  (handshake + account/model check; no inference)\n\nUses your existing Codex CLI login. Enter sends; Shift+Enter inserts a newline."
+                    "Codex Mini — lightweight native Codex GUI\n\n  codex-mini [--cwd FOLDER] [--codex EXECUTABLE]\n  codex-mini --diagnose  (handshake + account/model check; no inference)\n\nUses your existing Codex CLI login. Enter sends; Shift+Enter inserts a newline."
                 );
                 return Ok(());
             }
@@ -88,7 +88,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 fn diagnostic(binary: &str, cwd: &str) -> Result<(), Box<dyn std::error::Error>> {
     let backend = transport::Backend::start(binary, cwd, || {})?;
-    backend.send(json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"moru","title":"Moru","version":env!("CARGO_PKG_VERSION")}}}))?;
+    backend.send(json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex_mini","title":"Codex Mini","version":env!("CARGO_PKG_VERSION")}}}))?;
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut account = false;
     let mut models = false;

@@ -8,9 +8,9 @@ use iced::advanced::{
 #[ignore = "writes workspace PNGs for visual review; no window or Codex connection"]
 fn render_desktop_review() {
     crate::typography::initialize();
-    let directory = std::env::var_os("MORU_REVIEW_DIR")
+    let directory = std::env::var_os("CODEX_MINI_REVIEW_DIR")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("moru-desktop-review"));
+        .unwrap_or_else(|| std::env::temp_dir().join("codex-mini-desktop-review"));
     std::fs::create_dir_all(&directory).unwrap();
     for (theme, name) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
         for (state, width, height, scale) in [
@@ -42,7 +42,7 @@ fn render_desktop_review() {
                 "settings" => app.page = Page::Settings,
                 "long-navigation" => {
                     app.core.settings.projects[0].name = "한글 프로젝트 이름과 아주 긴 개발 작업 폴더".into();
-                    app.core.settings.cwd = "/workspace/문서/매우 긴 프로젝트 이름/desktop/workspace/moru".into();
+                    app.core.settings.cwd = "/workspace/문서/매우 긴 프로젝트 이름/desktop/workspace/codex-mini".into();
                     for index in 0..100 {
                         app.core.settings.remember(&format!("review-{index}"), "긴 대화 이름과 한글을 포함한 탐색 목록의 밀도 검사");
                     }

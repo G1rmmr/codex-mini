@@ -1,8 +1,8 @@
-# Moru
+# Codex Mini
 
 A lightweight desktop workspace for Codex, designed first for Linux.
 
-Moru is an independent, unofficial client for the separately installed OpenAI Codex CLI.
+Codex Mini is an independent, unofficial client for the separately installed OpenAI Codex CLI.
 It is not affiliated with, endorsed by, or sponsored by OpenAI. OpenAI and Codex
 are trademarks of their respective owner. Use of the service remains subject to
 your OpenAI account terms and usage limits.

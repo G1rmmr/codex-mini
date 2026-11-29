@@ -1,6 +1,6 @@
 # Third-party notices
 
-Moru's original code and icon are MIT-licensed. Dependencies, fonts and vendored
+Codex Mini's original code and icon are MIT-licensed. Dependencies, fonts and vendored
 materials retain their own licenses; the root MIT license does not relicense them.
 
 The inventory below is generated from `cargo metadata --locked --all-features`
@@ -21,7 +21,7 @@ license texts and a copy of the font license. Keep these with redistributed apps
 
 Patched winit 0.30.13 retains its Apache-2.0 license. Patched iced_tiny_skia 0.14.1
 retains its Iced MIT copyright and license. [Patch provenance](vendor/README.md).
-Modified Apache files identify the Moru changes in their headers.
+Modified Apache files identify the Codex Mini changes in their headers.
 
 The documentation-only `vendor/winit/docs/res/keyboard_*.svg` images are
 **CC BY-SA 4.0**, not MIT or Apache-2.0. Their creator Tomiĉo and derivative author
@@ -34,7 +34,7 @@ These images are not embedded in the application or included in binary packages.
 The installer downloads the unmodified OSS build of
 [RTK 1.2.0](https://github.com/rtk-ai/rtk/releases/tag/v1.2.0).
 Apache-2.0. [License](licenses/RTK-1.2.0-APACHE-2.0.txt).
-RTK is a separate optional process and is not bundled in Moru release archives.
+RTK is a separate optional process and is not bundled in Codex Mini release archives.
 
 ## Resolved packages
 

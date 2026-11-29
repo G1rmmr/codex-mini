@@ -13,7 +13,7 @@ SPEC.loader.exec_module(GATE)
 
 class PublicationTests(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory(prefix='moru-publication-')
+        self.directory = tempfile.TemporaryDirectory(prefix='codex-mini-publication-')
         self.previous = Path.cwd()
         os.chdir(self.directory.name)
         self.git('init', '-b', 'main')
@@ -58,7 +58,7 @@ class PublicationTests(unittest.TestCase):
 
     def test_utf16_binary_build_path_is_detected_without_printing_it(self):
         private_path = '/' + 'home/' + 'private-person/project'
-        issues = GATE.inspect_binary_data('moru.exe', private_path.encode('utf-16le'))
+        issues = GATE.inspect_binary_data('codex-mini.exe', private_path.encode('utf-16le'))
         self.assertTrue(any('utf-16le' in issue for issue in issues))
         self.assertTrue(all('private-person' not in issue for issue in issues))
 
@@ -67,7 +67,7 @@ class PublicationTests(unittest.TestCase):
         self.assertTrue(any('private/local file' in issue for issue in GATE.inspect_source()))
 
     def test_clean_local_binary_passes(self):
-        self.assertEqual(GATE.inspect_binary_data('moru', b'ELF synthetic executable'), [])
+        self.assertEqual(GATE.inspect_binary_data('codex-mini', b'ELF synthetic executable'), [])
 
 
 if __name__ == '__main__':

@@ -23,7 +23,7 @@ def main():
     for name in [args.xvfb, 'fcitx5', 'fcitx5-remote', 'xdotool']:
         if not shutil.which(name):
             raise RuntimeError('Missing native IME test tool: ' + name)
-    with tempfile.TemporaryDirectory(prefix='moru-xim-') as directory:
+    with tempfile.TemporaryDirectory(prefix='codex-mini-xim-') as directory:
         root = Path(directory)
         for name in ['config/fcitx5', 'cache', 'runtime']:
             (root / name).mkdir(parents=True, exist_ok=True)

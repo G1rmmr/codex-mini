@@ -24,7 +24,7 @@ fn real_child_transport_handshakes_streams_and_reaps() {
     let backend = transport::Backend::start_command(command, || {}).unwrap();
     let pid = backend.pid();
     backend
-        .send(json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"moru"}}}))
+        .send(json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex-mini"}}}))
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut text = String::new();
@@ -57,7 +57,7 @@ fn real_child_transport_handshakes_streams_and_reaps() {
         }
     }
     assert!(completed);
-    assert_eq!(text, "안녕하세요. Moru 테스트 응답입니다.");
+    assert_eq!(text, "안녕하세요. Codex Mini 테스트 응답입니다.");
     drop(backend);
     #[cfg(unix)]
     assert_eq!(
@@ -81,7 +81,7 @@ fn real_child_transport_handshakes_streams_and_reaps() {
 
 #[test]
 fn missing_backend_returns_an_error() {
-    let missing = std::env::temp_dir().join("moru-nonexistent-backend-6fe9c8");
+    let missing = std::env::temp_dir().join("codex-mini-nonexistent-backend-6fe9c8");
     assert!(
         transport::Backend::start(
             &missing.to_string_lossy(),

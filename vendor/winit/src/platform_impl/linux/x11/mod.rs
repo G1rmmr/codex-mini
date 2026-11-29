@@ -1,4 +1,4 @@
-// Modified by Moru contributors: wake once to flush deferred XIM cursor updates. Apache-2.0.
+// Modified by Codex Mini contributors: wake once to flush deferred XIM cursor updates. Apache-2.0.
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::CStr;

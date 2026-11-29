@@ -1,5 +1,5 @@
 [package]
-name = "moru"
+name = "codex-mini"
 version = "1.0.0"
 edition = "2024"
 description = "A small, event-driven native GUI for the installed Codex CLI"

@@ -148,7 +148,7 @@ fn check_scroll(theme: Theme, width: u32, height: u32, scale: f32, buffer_count:
         );
         if frame == 3
             && buffer_count == 1
-            && let Some(directory) = std::env::var_os("MORU_SCROLL_REVIEW_DIR")
+            && let Some(directory) = std::env::var_os("CODEX_MINI_SCROLL_REVIEW_DIR")
         {
             let path = std::path::PathBuf::from(directory)
                 .join(format!("scroll-{width}-{scale}-{theme_name}.png"));

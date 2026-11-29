@@ -6,7 +6,7 @@ Rust is pinned in `rust-toolchain.toml`. Install rustup first. Release scripts u
 - macOS Apple Silicon: `xcode-select --install`, then `./scripts/build.sh`. The app bundle targets macOS 11+.
 - Windows x86_64: install Visual Studio Build Tools with Desktop development with C++, then run `./scripts/build.ps1` in PowerShell. Use the native Windows Codex CLI.
 
-The app uses an installed Codex CLI. It is not bundled. Run `codex login` first. On Windows, complete Codex's first-run sandbox setup in the terminal. If CLI discovery fails, set `MORU_CODEX` or its path in Mini's global settings.
+The app uses an installed Codex CLI. It is not bundled. Run `codex login` first. On Windows, complete Codex's first-run sandbox setup in the terminal. If CLI discovery fails, set `CODEX_MINI_CODEX` or its path in Mini's global settings.
 
 ## CI
 
@@ -30,11 +30,11 @@ Windows builds statically link the MSVC runtime. No separate Visual C++ runtime 
 Release scripts remap compiler-generated source/home paths to generic build paths. The publication gate checks source, HEAD's commit identities and historical blobs, and release binaries without printing matched sensitive values:
 
 ```sh
-python scripts/check-publication.py --history --binary ./dist/moru
+python scripts/check-publication.py --history --binary ./dist/codex-mini
 git config --local core.hooksPath .githooks
 ```
 
-Use `moru.exe` on Windows. Commit with a public handle and GitHub noreply email. CI enforces this for reachable commits; a local pre-push hook provides the same check. These checks do not remove old GitHub PR references/caches or copies other people already downloaded. Local history rollback bundles, benchmark reports/profiles and user settings must never be included in a public upload. Use the packaging scripts' selected payload, not a ZIP of the whole workspace.
+Use `codex-mini.exe` on Windows. Commit with a public handle and GitHub noreply email. CI enforces this for reachable commits; a local pre-push hook provides the same check. These checks do not remove old GitHub PR references/caches or copies other people already downloaded. Local history rollback bundles, benchmark reports/profiles and user settings must never be included in a public upload. Use the packaging scripts' selected payload, not a ZIP of the whole workspace.
 
 For local packaging, install `cargo-about` 0.9.3, then generate notices before packaging:
 
@@ -60,21 +60,21 @@ The default release builds tiny-skia only, without wgpu, a WebView, or a bundled
 To render synthetic test content and exit, with no Codex process or model call:
 
 ```sh
-./dist/moru --ui-smoke dist/ui-dark.png
-./dist/moru --ui-smoke dist/ui-light-compact.png --light --compact
+./dist/codex-mini --ui-smoke dist/ui-dark.png
+./dist/codex-mini --ui-smoke dist/ui-light-compact.png --light --compact
 ```
 
-Use `moru.exe` on Windows; on headless Linux prefix with `xvfb-run -a`. `--interactive` keeps the synthetic preview open for manual keyboard and layout checks. Real IME composition must also be tested with the target platform's input method (for example IBus/Fcitx on Linux); injecting a Korean string is not a complete IME test.
+Use `codex-mini.exe` on Windows; on headless Linux prefix with `xvfb-run -a`. `--interactive` keeps the synthetic preview open for manual keyboard and layout checks. Real IME composition must also be tested with the target platform's input method (for example IBus/Fcitx on Linux); injecting a Korean string is not a complete IME test.
 
 ## Idle overhead benchmark
 
 Install Python's `psutil`, then run against a release build:
 
 ```sh
-python scripts/benchmark.py --mini ./dist/moru --codex /path/to/codex --output dist/benchmark.json
+python scripts/benchmark.py --mini ./dist/codex-mini --codex /path/to/codex --output dist/benchmark.json
 ```
 
-On Windows use `./dist/moru.exe`. Optionally pass `--desktop-pid PID` to observe an already-running desktop client. The script never restarts that client. It launches isolated Mini settings, connects a real Codex backend and reads account/model metadata without submitting a prompt. Each of three trials warms up for three seconds and samples for fifteen seconds. Only its own newly launched processes are terminated afterward.
+On Windows use `./dist/codex-mini.exe`. Optionally pass `--desktop-pid PID` to observe an already-running desktop client. The script never restarts that client. It launches isolated Mini settings, connects a real Codex backend and reads account/model metadata without submitting a prompt. Each of three trials warms up for three seconds and samples for fifteen seconds. Only its own newly launched processes are terminated afterward.
 
 The JSON includes raw samples, working set, Windows private committed memory, CPU (100% = one logical core) and warm startup through metadata readiness. CLI runs in `app-server` mode; terminal rendering is excluded. Mini uses an empty connected chat with normal tray/journal services. An existing desktop session is a contextual observation, not an equivalent fresh idle trial. Streaming speed, inference quality, GPU memory and low-end Linux behavior need separate measurements.
 

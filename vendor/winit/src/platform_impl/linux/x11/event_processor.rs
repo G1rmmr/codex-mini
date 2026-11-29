@@ -1,5 +1,5 @@
-// Modified by Moru contributors: preserve Hangul composition and defer XIM cursor requests.
-// Patch details: vendor/README.md in Moru. Original license: winit/LICENSE (Apache-2.0).
+// Modified by Codex Mini contributors: preserve Hangul composition and defer XIM cursor requests.
+// Patch details: vendor/README.md in Codex Mini. Original license: winit/LICENSE (Apache-2.0).
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::os::raw::{c_char, c_int, c_long, c_ulong};

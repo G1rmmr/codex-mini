@@ -9,7 +9,7 @@ def send(message):
     print(json.dumps(message, ensure_ascii=False), flush=True)
 
 
-THREAD = os.environ.get("MORU_MOCK_THREAD", "mock-thread")
+THREAD = os.environ.get("CODEX_MINI_MOCK_THREAD", "mock-thread")
 
 skill_enabled = True
 active_turn = None
@@ -22,7 +22,7 @@ for line in sys.stdin:
     request_id = message.get("id")
     params = message.get("params", {})
     if method == "initialize":
-        assert params["clientInfo"]["name"] == "moru"
+        assert params["clientInfo"]["name"] == "codex-mini"
         send({"id": request_id, "result": {"userAgent": "mock"}})
     elif method == "account/read":
         send({"id": request_id, "result": {"account": {"type": "chatgpt", "planType": "test"} if signed_in else None, "requiresOpenaiAuth": True}})
@@ -73,9 +73,9 @@ for line in sys.stdin:
         if "approval" in prompt:
             send({"id": "approval-1", "method": "item/commandExecution/requestApproval", "params": {"threadId": THREAD, "turnId": "mock-turn", "itemId": "cmd-1", "command": "printf hello", "cwd": "/tmp", "reason": "Offline test only"}})
         else:
-            for delta in ["안녕하세요. ", "Moru 테스트 응답입니다."]:
+            for delta in ["안녕하세요. ", "Codex Mini 테스트 응답입니다."]:
                 send({"method": "item/agentMessage/delta", "params": {"threadId": THREAD, "itemId": "assistant-1", "delta": delta}})
-            send({"method": "item/completed", "params": {"threadId": THREAD, "item": {"id": "assistant-1", "type": "agentMessage", "text": "안녕하세요. Moru 테스트 응답입니다."}}})
+            send({"method": "item/completed", "params": {"threadId": THREAD, "item": {"id": "assistant-1", "type": "agentMessage", "text": "안녕하세요. Codex Mini 테스트 응답입니다."}}})
             send({"method":"thread/tokenUsage/updated","params":{"threadId":THREAD,"turnId":"mock-turn","tokenUsage":{"total":{"inputTokens":24000,"cachedInputTokens":16000,"outputTokens":1200,"reasoningOutputTokens":900,"totalTokens":25200},"last":{"inputTokens":24000,"cachedInputTokens":16000,"outputTokens":1200,"reasoningOutputTokens":900,"totalTokens":25200}}}})
             send({"method": "turn/completed", "params": {"threadId": THREAD, "turn": {"id": "mock-turn", "status": "completed"}}})
             active_turn = None

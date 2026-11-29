@@ -1,4 +1,4 @@
-# moru
+# codex-mini
 
 A lightweight desktop workspace for Codex, designed first for Linux.
 Rust. Iced. Linux, Windows, macOS Apple Silicon.
@@ -6,14 +6,13 @@ Rust. Iced. Linux, Windows, macOS Apple Silicon.
 Projects, chat history, streaming replies, approvals. English / Korean UI.
 Uses your installed Codex CLI and its existing login.
 
-Moru is an independent, unofficial client, not affiliated with or endorsed by
-OpenAI. OpenAI and Codex names identify the external service, not Moru's publisher.
-Existing Codex Mini settings and usage records are reused from the legacy
-`codex-mini` settings folder when a `moru` folder does not yet exist.
+Codex Mini is an independent, unofficial client, not affiliated with or endorsed by
+OpenAI. OpenAI and Codex names identify the external service, not Codex Mini's publisher.
+Settings and usage records continue to use the existing `codex-mini` settings folder.
 
 ## Release archives
 
-Linux: run `./moru`. Windows: open `moru.exe`. macOS: open `Moru.app`.
+Linux: run `./codex-mini`. Windows: open `codex-mini.exe`. macOS: open `Codex Mini.app`.
 Install Codex CLI separately. On launch, Mini connects automatically and uses an existing login. If you are signed out, choose **Sign in** to open your default browser. Finish authentication there; Mini updates the connection automatically. You can reopen or copy the sign-in link, cancel, or retry. If the CLI is missing, the connection screen links to its official installation guide and the CLI path setting.
 
 Windows builds are unsigned. macOS bundles are ad-hoc signed, not notarized.
@@ -55,7 +54,7 @@ The composer stays at the bottom even in a new chat.
 
 Open Settings to choose English or 한국어 and Light or Dark. Changes apply immediately and persist across restarts. The default is Korean / Dark. Chats, project names and Codex replies keep their original text.
 
-Pretendard Regular and Bold are embedded for consistent Korean and English text on all three platforms. No separate Korean font installation is required for the UI. A custom font works too: `MORU_FONT=/path/to/font.ttf ./run.sh`.
+Pretendard Regular and Bold are embedded for consistent Korean and English text on all three platforms. No separate Korean font installation is required for the UI. A custom font works too: `CODEX_MINI_FONT=/path/to/font.ttf ./run.sh`.
 
 ## Chat controls
 
@@ -104,7 +103,7 @@ To stop the app, choose **Quit** in the header's `···` menu or **Quit app** i
 Native Linux tray and notification integration can be tested without affecting your desktop:
 
 ```sh
-dbus-run-session -- env MORU_PRIVATE_BUS_TEST=1 cargo test --locked native_tray_activation_and_notification -- --ignored --nocapture
+dbus-run-session -- env CODEX_MINI_PRIVATE_BUS_TEST=1 cargo test --locked native_tray_activation_and_notification -- --ignored --nocapture
 ```
 
 ## Spend less. Maybe.
@@ -134,7 +133,7 @@ The bill remains your problem.
 
 ## Local files
 
-Settings and usage: `~/.config/moru/` on Linux, `~/Library/Application Support/moru/` on macOS, `%APPDATA%\moru\` on Windows. `XDG_CONFIG_HOME` overrides this on all platforms.
+Settings and usage: `~/.config/codex-mini/` on Linux, `~/Library/Application Support/codex-mini/` on macOS, `%APPDATA%\codex-mini\` on Windows. `XDG_CONFIG_HOME` overrides this on all platforms.
 Usage records contain counts and run metadata, not prompts or replies.
 Settings contain project paths/instructions and recent-chat titles derived from the first 100 bytes of submitted prompts. Keep settings, usage and benchmark output private. On Unix the Mini settings directory and newly saved settings file use owner-only permissions.
 Codex still stores its own sessions. RTK may store command output for recovery.
@@ -150,7 +149,7 @@ cargo clippy --locked --all-targets -- -D warnings
 # Headless software-rendered layout review, including Korean and 150% zoom:
 cargo test --locked render_desktop_review -- --ignored --nocapture
 # Optional rendered review (requires a graphical session):
-./dist/moru --ui-smoke dist/ui-dark.png
+./dist/codex-mini --ui-smoke dist/ui-dark.png
 ./run.sh --diagnose
 ```
 

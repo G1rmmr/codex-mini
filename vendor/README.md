@@ -46,7 +46,7 @@ to an existing directory to also save four representative PNGs for review.
 
 ## X11 forwarded key ordering
 
-Moru also changes `winit/src/platform_impl/linux/x11/mod.rs`,
+Codex Mini also changes `winit/src/platform_impl/linux/x11/mod.rs`,
 `event_processor.rs`, `ime/mod.rs` and adds `ime/spot.rs`. Cursor position requests
 are coalesced per window and sent only after the X event queue is empty and the
 input method has been quiet for 100 ms. This prevents synchronous XSetICValues
@@ -56,7 +56,7 @@ scramble Hangul. The queue schedules one event-loop wakeup, with no idle timer.
 Diagnosis: https://github.com/rust-windowing/winit/issues/4777 .
 The delayed-request approach was described by aiongg in
 https://github.com/richerfu/winit/commit/23bb19a7a9d196d0073554b8aa8d362e845b77b7 .
-All modified Apache files carry an explicit Moru change notice. The upstream
+All modified Apache files carry an explicit Codex Mini change notice. The upstream
 license and author attribution are retained. The implementation stays on 0.30.13.
 
 The documentation-only `winit/docs/res/keyboard_*.svg` files are CC BY-SA 4.0,

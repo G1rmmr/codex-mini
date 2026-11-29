@@ -54,9 +54,9 @@ impl Theme {
         let c = self.colors();
         iced::Theme::custom(
             if self == Self::Dark {
-                "Moru Dark"
+                "Codex Mini Dark"
             } else {
-                "Moru Light"
+                "Codex Mini Light"
             },
             iced::theme::Palette {
                 background: c.background,

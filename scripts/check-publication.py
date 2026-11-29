@@ -98,7 +98,7 @@ def inspect_archive(path):
         with tarfile.open(path) as archive:
             entries = {n.name: archive.extractfile(n).read() for n in archive.getmembers() if n.isfile()}
     for name, data in entries.items():
-        if Path(name).name in {"moru", "moru.exe"}:
+        if Path(name).name in {"codex-mini", "codex-mini.exe"}:
             issues.extend(inspect_binary_data(f"{path.name}/{name}", data))
         elif SECRET.search(data):
             issues.append(f"{path.name}/{name}: credential/private-key format")

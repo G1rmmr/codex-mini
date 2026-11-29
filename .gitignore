@@ -13,8 +13,6 @@
 !.env.example
 **/.codex/
 **/.rtk/
-**/moru/settings.json
-**/moru/usage/
 **/codex-mini/settings.json
 **/codex-mini/usage/
 *.bundle

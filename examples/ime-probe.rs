@@ -22,7 +22,7 @@ mod linux {
                 let window = event_loop
                     .create_window(
                         Window::default_attributes()
-                            .with_title("Moru XIM regression")
+                            .with_title("Codex Mini XIM regression")
                             .with_inner_size(LogicalSize::new(640., 160.)),
                     )
                     .unwrap();

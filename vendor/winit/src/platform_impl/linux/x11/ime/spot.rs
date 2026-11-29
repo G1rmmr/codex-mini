@@ -1,4 +1,4 @@
-// Added by Moru contributors for deferred XIM cursor updates. Apache-2.0.
+// Added by Codex Mini contributors for deferred XIM cursor updates. Apache-2.0.
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::time::{Duration, Instant};

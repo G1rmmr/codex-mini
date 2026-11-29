@@ -491,7 +491,7 @@ impl MiniApp {
                 self.status = "Codex 연결 중…".into();
                 self.error = None;
                 self.loading = true;
-                self.rpc("initialize",json!({"clientInfo":{"name":"moru","title":"Moru","version":env!("CARGO_PKG_VERSION")}}),Pending::Initialize);
+                self.rpc("initialize",json!({"clientInfo":{"name":"codex_mini","title":"Codex Mini","version":env!("CARGO_PKG_VERSION")}}),Pending::Initialize);
                 self.save();
             }
             Err(e) => {
@@ -1280,12 +1280,12 @@ impl MiniApp {
                         .settings
                         .active()
                         .map(|p| p.name.as_str())
-                        .unwrap_or("Moru");
+                        .unwrap_or("Codex Mini");
                     self.desktop.notify(
                         lang.text(if status == "completed" {
-                            "Moru · 작업 완료"
+                            "Codex Mini · 작업 완료"
                         } else {
-                            "Moru · 작업 실패"
+                            "Codex Mini · 작업 실패"
                         }),
                         &lang.format(
                             if status == "completed" {
@@ -1375,9 +1375,9 @@ impl MiniApp {
             let lang = self.settings.language;
             self.desktop.notify(
                 lang.text(if is_question {
-                    "Moru · 답변 필요"
+                    "Codex Mini · 답변 필요"
                 } else {
-                    "Moru · 확인 필요"
+                    "Codex Mini · 확인 필요"
                 }),
                 lang.text(if is_question {
                     "추가 질문이 도착했습니다. 앱에서 질문을 확인하고 답변하세요."

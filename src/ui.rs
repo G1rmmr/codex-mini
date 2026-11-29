@@ -306,12 +306,12 @@ pub fn run(
             resizable: true,
             #[cfg(target_os = "linux")]
             platform_specific: window::settings::PlatformSpecific {
-                application_id: "moru".into(),
+                application_id: "codex-mini".into(),
                 ..Default::default()
             },
             exit_on_close_request: false,
             icon: window::icon::from_rgba(
-                include_bytes!("../assets/moru-64.rgba").to_vec(),
+                include_bytes!("../assets/codex-mini-64.rgba").to_vec(),
                 64,
                 64,
             )
@@ -367,7 +367,7 @@ pub fn run(
         .executor::<crate::runtime::Executor>()
         .title(|app: &App, _| {
             format!(
-                "{} — Moru",
+                "{} — Codex Mini",
                 app.core
                     .settings
                     .active()
@@ -648,7 +648,7 @@ impl App {
                     self.core.connect(&self.wake);
                 }
                 if self.smoke_output.is_some() && !std::env::args().any(|a| a == "--interactive") {
-                    let delay = std::env::var("MORU_SMOKE_DELAY_MS")
+                    let delay = std::env::var("CODEX_MINI_SMOKE_DELAY_MS")
                         .ok()
                         .and_then(|v| v.parse::<u64>().ok())
                         .unwrap_or(800)
@@ -1747,7 +1747,7 @@ impl App {
         use crate::icons::Kind;
         let c = self.core.settings.theme.colors();
         let top = row![
-            text("Moru").size(15).width(Fill),
+            text("Codex Mini").size(15).width(Fill),
             self.icon_button(
                 Kind::Sidebar,
                 self.label("사이드바 닫기 (Ctrl+B)", "Close sidebar (Ctrl+B)"),
@@ -3659,7 +3659,7 @@ fn usage_row(record: &crate::usage::Record) -> Element<'static, Message> {
 }
 
 fn populate_preview(core: &mut MiniApp) {
-    core.settings.projects[0].name = "moru".into();
+    core.settings.projects[0].name = "codex-mini".into();
     core.settings.model = "gpt-6".into();
     core.settings.effort = "medium".into();
     core.models = vec![
@@ -3695,7 +3695,7 @@ fn populate_preview(core: &mut MiniApp) {
             + 7200;
         core.rate_limits.update(&json!({"rateLimits":{"limitId":"codex","primary":{"usedPercent":25,"windowDurationMins":300,"resetsAt":reset},"secondary":{"usedPercent":40,"windowDurationMins":10080,"resetsAt":reset+86400}}}), true);
         core.meter.attach("preview", true);
-        core.meter.begin("moru", "gpt-6", "medium", "base");
+        core.meter.begin("codex-mini", "gpt-6", "medium", "base");
         core.meter.turn("preview-turn");
         core.meter.update(&json!({"threadId":"preview","turnId":"preview-turn","tokenUsage":{"total":{"inputTokens":24000,"cachedInputTokens":16000,"outputTokens":1200,"reasoningOutputTokens":900,"totalTokens":25200},"last":{"inputTokens":24000,"outputTokens":1200,"totalTokens":25200},"modelContextWindow":128000}}));
         core.meter.finish("completed");
