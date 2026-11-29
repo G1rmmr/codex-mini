@@ -6,6 +6,8 @@ mod efficiency;
 mod global;
 mod i18n;
 mod icons;
+mod instance;
+mod message_card;
 mod platform;
 mod preferences;
 mod recommendation;
@@ -37,10 +39,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if std::env::args().any(|a| a == "--light") {
             settings.theme = preferences::Theme::Light;
         }
-        return ui::run(settings, "unused".into(), Some(output.into()), None).map_err(Into::into);
+        if std::env::args().any(|a| a == "--zoom-150") {
+            settings.zoom_percent = 150;
+        }
+        return ui::run(settings, "unused".into(), Some(output.into()), None);
     }
     let mut settings = state::Settings::load();
-    let mut binary = std::env::var("CODEX_MINI_CODEX").unwrap_or_else(|_| {
+    let mut binary = std::env::var("MORU_CODEX").unwrap_or_else(|_| {
         if settings.codex_binary.is_empty() {
             platform::codex_binary()
         } else {
@@ -64,7 +69,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "-h" | "--help" => {
                 println!(
-                    "Codex Mini — lightweight native Codex GUI\n\n  codex-mini [--cwd FOLDER] [--codex EXECUTABLE]\n  codex-mini --diagnose  (handshake + account/model check; no inference)\n\nUses your existing Codex CLI login. Enter sends; Shift+Enter inserts a newline."
+                    "Moru — lightweight native Codex GUI\n\n  moru [--cwd FOLDER] [--codex EXECUTABLE]\n  moru --diagnose  (handshake + account/model check; no inference)\n\nUses your existing Codex CLI login. Enter sends; Shift+Enter inserts a newline."
                 );
                 return Ok(());
             }
@@ -83,7 +88,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 fn diagnostic(binary: &str, cwd: &str) -> Result<(), Box<dyn std::error::Error>> {
     let backend = transport::Backend::start(binary, cwd, || {})?;
-    backend.send(json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex_mini","title":"Codex Mini","version":env!("CARGO_PKG_VERSION")}}}))?;
+    backend.send(json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"moru","title":"Moru","version":env!("CARGO_PKG_VERSION")}}}))?;
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut account = false;
     let mut models = false;
@@ -131,3 +136,8 @@ fn diagnostic(binary: &str, cwd: &str) -> Result<(), Box<dyn std::error::Error>>
     }
     Err("Codex handshake timed out".into())
 }
+
+// Exercise the same queue compiled into the patched X11 backend.
+#[cfg(test)]
+#[path = "../vendor/winit/src/platform_impl/linux/x11/ime/spot.rs"]
+mod xim_spot_regression;

@@ -86,14 +86,14 @@ const CATALOG: &[(&str, &str)] = &[
         "작업 완료와 추가 질문을 시스템 알림으로 보냅니다.",
         "Send system notifications for completed tasks and follow-up questions.",
     ),
-    ("Codex Mini · 답변 필요", "Codex Mini · Answer needed"),
+    ("Moru · 답변 필요", "Moru · Answer needed"),
     (
         "추가 질문이 도착했습니다. 앱에서 질문을 확인하고 답변하세요.",
         "A follow-up question has arrived. Open the app to review and answer it.",
     ),
-    ("Codex Mini · 작업 완료", "Codex Mini · Task complete"),
-    ("Codex Mini · 작업 실패", "Codex Mini · Task failed"),
-    ("Codex Mini · 확인 필요", "Codex Mini · Action required"),
+    ("Moru · 작업 완료", "Moru · Task complete"),
+    ("Moru · 작업 실패", "Moru · Task failed"),
+    ("Moru · 확인 필요", "Moru · Action required"),
     (
         "{project} · 작업이 완료되었습니다.",
         "{project} · Task complete.",

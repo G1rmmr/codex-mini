@@ -18,11 +18,13 @@ fi
 if [ -n "${HOME:-}" ]; then
     release_flags="${release_flags}${release_flags:+$separator}--remap-path-prefix=$HOME=/build/home"
 fi
-release_flags="${release_flags}${release_flags:+$separator}--remap-path-prefix=$app_dir=/build/codex-mini"
+release_flags="${release_flags}${release_flags:+$separator}--remap-path-prefix=$app_dir=/build/moru"
 if [ -n "${CARGO_HOME:-}" ]; then release_flags="$release_flags$separator--remap-path-prefix=$CARGO_HOME=/build/cargo"; fi
 if [ -n "${RUSTUP_HOME:-}" ]; then release_flags="$release_flags$separator--remap-path-prefix=$RUSTUP_HOME=/build/rustup"; fi
 export CARGO_ENCODED_RUSTFLAGS="$release_flags"
 cargo build --release --locked --target "$target" "$@"
 mkdir -p dist
-install -m 755 "target/$target/release/codex-mini" dist/codex-mini.new
-mv dist/codex-mini.new dist/codex-mini
+install -m 755 "target/$target/release/moru" dist/moru.new
+mv dist/moru.new dist/moru
+
+python3 scripts/release-inputs.py --record-build dist/moru

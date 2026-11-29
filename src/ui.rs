@@ -19,8 +19,43 @@ use iced::{
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
+    hash::{Hash, Hasher},
     time::Duration,
 };
+
+const DESKTOP_SIZE: iced::Size = iced::Size::new(900., 600.);
+const MIN_WINDOW_SIZE: iced::Size = iced::Size::new(560., 440.);
+const SIDEBAR_BREAKPOINT: f32 = 900.;
+
+struct StartupPlacement {
+    size: iced::Size,
+    min_size: iced::Size,
+    position: Option<iced::Point>,
+}
+
+fn startup_placement(
+    preferred: iced::Size,
+    monitor: Option<iced::Size>,
+    origin: Option<iced::Point>,
+    zoom: f32,
+) -> StartupPlacement {
+    // Iced reports monitor size in application coordinates, but window positions
+    // use OS logical coordinates. Keep startup geometry independent of UI zoom.
+    let monitor = monitor.map(|size| size * zoom);
+    let size = monitor.map_or(preferred, |monitor| preferred.min(monitor * 0.8));
+    let position = monitor.zip(origin).map(|(monitor, origin)| {
+        origin
+            + iced::Vector::new(
+                (monitor.width - size.width) / 2.,
+                (monitor.height - size.height) / 2.,
+            )
+    });
+    StartupPlacement {
+        size,
+        min_size: MIN_WINDOW_SIZE.min(size),
+        position,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -39,7 +74,12 @@ pub enum Message {
     Captured(window::Screenshot),
     Wake,
     Window(window::Id, window::Event),
-    Opened(window::Id),
+    Opened(window::Id, iced::Size),
+    PositionWindow {
+        preferred: iced::Size,
+        monitor: Option<iced::Size>,
+        origin: Option<iced::Point>,
+    },
     Scrolled(bool),
     Login,
     CancelLogin,
@@ -47,6 +87,10 @@ pub enum Message {
     Clock,
     Page(Page),
     Sidebar,
+    SidebarResizeStart,
+    SidebarResizeAt(f32),
+    SidebarResizeEnd,
+    FocusComposer,
     Connect,
     Disconnect,
     NewChat,
@@ -59,6 +103,7 @@ pub enum Message {
     Model(String),
     Effort(String),
     AutoAccept(bool),
+    Zoom(i16),
     Expand(String),
     Raw(String),
     SelectText(String, text_editor::Action),
@@ -114,6 +159,7 @@ pub enum Message {
     Hide,
     Quit,
     ConfirmQuit,
+    ExitReady,
     CancelQuit,
     RefreshResources,
 }
@@ -175,12 +221,17 @@ fn choices<'a>(
 }
 
 pub struct App {
+    #[cfg(test)]
+    retain_message_layout: bool,
     popup: Option<Popup>,
     core: MiniApp,
     wake: Wake,
+    activation: crate::instance::Activation,
     window: window::Id,
     page: Page,
     sidebar: bool,
+    sidebar_overlay: bool,
+    sidebar_dragging: bool,
     width: f32,
     height: f32,
     composer: text_editor::Content,
@@ -210,11 +261,22 @@ pub fn run(
     binary: String,
     smoke_output: Option<std::path::PathBuf>,
     benchmark_output: Option<std::path::PathBuf>,
-) -> iced::Result {
+) -> Result<(), Box<dyn std::error::Error>> {
+    let wake = Wake::default();
+    let activation = crate::instance::Activation::default();
+    let _instance = if smoke_output.is_none() && benchmark_output.is_none() {
+        match crate::instance::acquire(activation.clone(), wake.clone())
+            .map_err(std::io::Error::other)?
+        {
+            crate::instance::Launch::Activated => return Ok(()),
+            crate::instance::Launch::Primary(guard) => Some(guard),
+        }
+    } else {
+        None
+    };
     crate::typography::initialize();
     let booted = std::time::Instant::now();
     let boot = move || {
-        let wake = Wake::default();
         let mut core = if smoke_output.is_some() {
             MiniApp::new_with_services(&wake, settings.clone(), binary.clone(), false)
         } else {
@@ -226,17 +288,29 @@ pub fn run(
                 core.server_request(json!({"id":"preview-approval","method":"item/commandExecution/requestApproval","params":{"command":"cargo test --locked","reason":"프로젝트 테스트 실행","availableDecisions":["accept","decline"]}}));
             }
         }
+        let scale = settings.zoom_percent as f32 / 100.;
+        let preferred = if std::env::args().any(|a| a == "--compact") {
+            MIN_WINDOW_SIZE
+        } else {
+            DESKTOP_SIZE
+        };
         let (id, open) = window::open(window::Settings {
-            size: if std::env::args().any(|a| a == "--compact") {
-                iced::Size::new(560.0, 440.0)
-            } else {
-                iced::Size::new(940.0, 700.0)
+            size: preferred / scale,
+            // Unlike the initial size, Iced does not apply UI zoom to this hint.
+            min_size: Some(MIN_WINDOW_SIZE),
+            // Establish the monitor origin first; fit and center before showing.
+            position: window::Position::SpecificWith(|_, _| iced::Point::ORIGIN),
+            visible: false,
+            decorations: true,
+            resizable: true,
+            #[cfg(target_os = "linux")]
+            platform_specific: window::settings::PlatformSpecific {
+                application_id: "moru".into(),
+                ..Default::default()
             },
-            min_size: Some(iced::Size::new(560.0, 440.0)),
-            position: window::Position::Centered,
             exit_on_close_request: false,
             icon: window::icon::from_rgba(
-                include_bytes!("../assets/codex-mini-64.rgba").to_vec(),
+                include_bytes!("../assets/moru-64.rgba").to_vec(),
                 64,
                 64,
             )
@@ -244,11 +318,14 @@ pub fn run(
             ..Default::default()
         });
         let mut app = App {
+            #[cfg(test)]
+            retain_message_layout: true,
             popup: std::env::args()
                 .any(|a| a == "--usage-popup")
                 .then_some(Popup::Usage),
             core,
-            wake,
+            wake: wake.clone(),
+            activation: activation.clone(),
             window: id,
             page: if std::env::args().any(|a| a == "--usage") {
                 Page::Usage
@@ -257,9 +334,11 @@ pub fn run(
             } else {
                 Page::Chat
             },
-            sidebar: !std::env::args().any(|a| a == "--compact"),
-            width: 940.0,
-            height: 700.0,
+            sidebar: settings.sidebar_visible,
+            sidebar_overlay: false,
+            sidebar_dragging: false,
+            width: preferred.width,
+            height: preferred.height,
             composer: text_editor::Content::new(),
             instructions: text_editor::Content::new(),
             global_editor: text_editor::Content::new(),
@@ -281,19 +360,29 @@ pub fn run(
             booted,
         };
         app.sync();
-        (app, open.map(Message::Opened))
+        (app, open.map(move |id| Message::Opened(id, preferred)))
     };
     let daemon = iced::daemon(boot, App::update, App::view)
         .executor::<crate::runtime::Executor>()
-        .title(|_: &App, _| "Codex Mini".to_owned())
+        .title(|app: &App, _| {
+            format!(
+                "{} — Moru",
+                app.core
+                    .settings
+                    .active()
+                    .map_or("Codex", |p| p.name.as_str())
+            )
+        })
         .theme(|app: &App, _| app.core.settings.theme.iced())
+        .scale_factor(|app: &App, _| app.core.settings.zoom_percent as f32 / 100.)
         .subscription(App::subscription)
         .settings(iced::Settings {
             default_text_size: iced::Pixels(14.0),
             antialiasing: false,
             ..Default::default()
         });
-    daemon.run()
+    daemon.run()?;
+    Ok(())
 }
 
 impl App {
@@ -308,6 +397,16 @@ impl App {
     fn subscription(&self) -> Subscription<Message> {
         let mut subscriptions = vec![self.wake.subscription().map(|_| Message::Wake)];
         subscriptions.push(iced::event::listen_raw(|event, _, id| match event {
+            iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                ref key, modifiers, ..
+            }) if zoom_shortcut(key, modifiers).is_some() => {
+                zoom_shortcut(key, modifiers).map(Message::Zoom)
+            }
+            iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                ref key, modifiers, ..
+            }) if workspace_shortcut(key, modifiers).is_some() => {
+                workspace_shortcut(key, modifiers)
+            }
             iced::Event::Window(
                 event @ (window::Event::CloseRequested
                 | window::Event::Resized(_)
@@ -326,6 +425,17 @@ impl App {
             }) => Some(Message::Dismiss),
             _ => None,
         }));
+        if self.sidebar_dragging {
+            subscriptions.push(iced::event::listen_raw(|event, _, _| match event {
+                iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+                    Some(Message::SidebarResizeAt(position.x))
+                }
+                iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                    iced::mouse::Button::Left,
+                )) => Some(Message::SidebarResizeEnd),
+                _ => None,
+            }));
+        }
         if self.page == Page::Resources && !self.core.hidden {
             subscriptions
                 .push(iced::time::every(Duration::from_secs(2)).map(|_| Message::RefreshResources));
@@ -425,16 +535,28 @@ impl App {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        // Composer and IME changes must not scan Markdown or snap the history.
+        // The editor owns the preedit text; keep its widget and focus stable.
+        let input_only = matches!(
+            message,
+            Message::Compose(_) | Message::Composing(_) | Message::Scrolled(_) | Message::Clock
+        );
+        let transcript_before = self.core.transcript.revision;
+        let scroll_requested = matches!(
+            message,
+            Message::Latest | Message::PositionWindow { .. } | Message::Send
+        );
         let mut task = Task::none();
         match message {
             Message::Dismiss => {
                 if self.popup.take().is_none() {
-                    if self.page != Page::Chat {
+                    if self.sidebar_overlay {
+                        self.sidebar_overlay = false;
+                    } else if self.page != Page::Chat {
                         self.page = Page::Chat;
-                    } else if self.width < 760. {
-                        self.sidebar = false;
                     }
                 }
+                self.sidebar_dragging = false;
             }
             Message::Menu(popup) => {
                 self.popup = if self.popup == Some(popup) {
@@ -463,7 +585,7 @@ impl App {
                         eprintln!("UI screenshot failed: {error}");
                         std::process::exit(1);
                     }
-                    task = iced::exit();
+                    task = self.exit();
                 }
             }
             Message::Wake => {
@@ -471,6 +593,9 @@ impl App {
                 let was_connected = self.core.ready && !self.core.needs_auth;
                 self.core.tick_logic(&self.wake);
                 let mut tasks = Vec::new();
+                if self.activation.take() {
+                    tasks.push(self.show());
+                }
                 if !was_connected && self.core.ready && !self.core.needs_auth {
                     tasks.push(widget::operation::focus(self.composer_id.clone()));
                 }
@@ -492,16 +617,44 @@ impl App {
                 }
                 task = Task::batch(tasks);
             }
-            Message::Opened(id) => {
+            Message::Opened(id, preferred) => {
                 self.window = id;
-                task = widget::operation::focus(self.composer_id.clone());
+                task = window::monitor_size(id).then(move |monitor| {
+                    window::position(id).map(move |origin| Message::PositionWindow {
+                        preferred,
+                        monitor,
+                        origin,
+                    })
+                });
+            }
+            Message::PositionWindow {
+                preferred,
+                monitor,
+                origin,
+            } => {
+                let placement = startup_placement(preferred, monitor, origin, self.scale());
+                self.width = placement.size.width;
+                self.height = placement.size.height;
+                task = window::set_min_size(self.window, Some(placement.min_size / self.scale()))
+                    .chain(window::resize(self.window, placement.size / self.scale()));
+                if let Some(position) = placement.position {
+                    task = task.chain(window::move_to(self.window, position));
+                }
+                task = task
+                    .chain(window::set_mode(self.window, window::Mode::Windowed))
+                    .chain(widget::operation::focus(self.composer_id.clone()));
                 if self.smoke_output.is_none() {
                     self.core.connect(&self.wake);
                 }
                 if self.smoke_output.is_some() && !std::env::args().any(|a| a == "--interactive") {
+                    let delay = std::env::var("MORU_SMOKE_DELAY_MS")
+                        .ok()
+                        .and_then(|v| v.parse::<u64>().ok())
+                        .unwrap_or(800)
+                        .clamp(200, 30_000);
                     task = task.chain(Task::perform(
-                        async {
-                            tokio::time::sleep(Duration::from_millis(800)).await;
+                        async move {
+                            tokio::time::sleep(Duration::from_millis(delay)).await;
                         },
                         |_| Message::Capture,
                     ));
@@ -541,16 +694,18 @@ impl App {
                 task = self.hide()
             }
             Message::Window(_, window::Event::Resized(size)) => {
-                self.width = size.width;
-                self.height = size.height;
-                if size.width < 760. {
-                    self.sidebar = false;
-                }
+                // Iced events already include application zoom. Retain OS logical
+                // dimensions so changing zoom also updates responsive breakpoints.
+                self.width = size.width * self.scale();
+                self.height = size.height * self.scale();
+                self.sidebar_overlay = false;
+                self.sidebar_dragging = false;
             }
             Message::Window(_, window::Event::Focused) => self.core.hidden = false,
             Message::Window(_, _) => {}
             Message::Page(page) => {
                 self.popup = None;
+                self.sidebar_overlay = false;
                 self.page = page;
                 if page == Page::Usage {
                     self.core.refresh_rate_limits();
@@ -574,7 +729,34 @@ impl App {
                     self.refresh_resources();
                 }
             }
-            Message::Sidebar => self.sidebar = !self.sidebar,
+            Message::Sidebar => {
+                if self.logical_width() >= SIDEBAR_BREAKPOINT {
+                    self.sidebar = !self.sidebar;
+                    self.core.settings.sidebar_visible = self.sidebar;
+                    self.core.save();
+                } else {
+                    self.sidebar_overlay = !self.sidebar_overlay;
+                }
+                self.sidebar_dragging = false;
+            }
+            Message::SidebarResizeStart => self.sidebar_dragging = self.sidebar_docked(),
+            Message::SidebarResizeAt(x) => {
+                if self.sidebar_dragging {
+                    self.core.settings.sidebar_width = x.clamp(200., 340.) as u16;
+                }
+            }
+            Message::SidebarResizeEnd => {
+                if self.sidebar_dragging {
+                    self.sidebar_dragging = false;
+                    self.core.save();
+                }
+            }
+            Message::FocusComposer => {
+                self.page = Page::Chat;
+                self.popup = None;
+                self.sidebar_overlay = false;
+                task = widget::operation::focus(self.composer_id.clone());
+            }
             Message::Connect => {
                 self.popup = None;
                 if self.core.binary == "codex" {
@@ -589,6 +771,7 @@ impl App {
             Message::NewChat => {
                 self.core.new_chat();
                 self.reset_chat();
+                task = widget::operation::focus(self.composer_id.clone());
             }
             Message::SelectProject(id) => {
                 self.core.switch_project(id);
@@ -656,6 +839,16 @@ impl App {
             Message::AutoAccept(enabled) => {
                 self.core.auto_accept = enabled;
                 self.core.accept_pending_automatically();
+            }
+            Message::Zoom(change) => {
+                self.core.settings.zoom_percent = if change == 0 {
+                    100
+                } else {
+                    (self.core.settings.zoom_percent as i16 + change).clamp(75, 200) as u16
+                };
+                self.sidebar_overlay = false;
+                self.sidebar_dragging = false;
+                self.core.save();
             }
             Message::Expand(id) => {
                 if !self.expanded.remove(&id) {
@@ -1094,8 +1287,12 @@ impl App {
             Message::Hide => self.core.desktop.request(crate::desktop::Action::Hide),
             Message::Quit => task = self.quit(),
             Message::ConfirmQuit => task = self.exit(),
+            Message::ExitReady => task = iced::exit(),
             Message::CancelQuit => self.core.show_exit_confirmation = false,
             Message::RefreshResources => self.refresh_resources(),
+        }
+        if input_only {
+            return task;
         }
         self.sync();
         if self.core.ready
@@ -1113,7 +1310,12 @@ impl App {
                 task = self.exit();
             }
         }
-        if self.follow_bottom && self.page == Page::Chat && !self.core.hidden {
+        if self.follow_bottom
+            && self.page == Page::Chat
+            && !self.core.hidden
+            && !self.core.prompt_composing
+            && (scroll_requested || transcript_before != self.core.transcript.revision)
+        {
             task = Task::batch([task, widget::operation::snap_to_end(self.scroll.clone())]);
         }
         task
@@ -1128,9 +1330,53 @@ impl App {
         self.markdown.clear();
         self.expanded.clear();
         self.raw.clear();
-        if self.width < 760.0 {
-            self.sidebar = false;
+        self.sidebar_overlay = false;
+        self.sidebar_dragging = false;
+    }
+    fn sidebar_docked(&self) -> bool {
+        self.sidebar && self.logical_width() >= SIDEBAR_BREAKPOINT
+    }
+    fn sidebar_width(&self) -> f32 {
+        self.core.settings.sidebar_width.clamp(200, 340) as f32
+    }
+    fn workspace_width(&self) -> f32 {
+        self.logical_width()
+            - if self.sidebar_docked() {
+                self.sidebar_width() + 5.
+            } else {
+                0.
+            }
+    }
+    fn scale(&self) -> f32 {
+        self.core.settings.zoom_percent as f32 / 100.
+    }
+    fn logical_width(&self) -> f32 {
+        self.width / self.scale()
+    }
+    fn logical_height(&self) -> f32 {
+        self.height / self.scale()
+    }
+    fn retain_layout(&self) -> bool {
+        #[cfg(test)]
+        {
+            self.retain_message_layout
         }
+        #[cfg(not(test))]
+        {
+            true
+        }
+    }
+    fn zoom_controls(&self) -> Element<'_, Message> {
+        row![
+            text(self.label("화면 크기", "Zoom")).size(13),
+            self.small_button("−", Message::Zoom(-10)),
+            text(format!("{}%", self.core.settings.zoom_percent)).size(13),
+            self.small_button("+", Message::Zoom(10)),
+            self.small_button(self.label("기본값", "Reset"), Message::Zoom(0)),
+        ]
+        .spacing(6)
+        .align_y(iced::Center)
+        .into()
     }
     fn global_idle(&self) -> bool {
         self.smoke_output.is_none()
@@ -1190,12 +1436,20 @@ impl App {
         }
     }
     fn exit(&mut self) -> Task<Message> {
-        if self.smoke_output.is_some() {
-            return iced::exit();
+        if self.smoke_output.is_none() {
+            self.core.shutdown();
         }
-        self.core.shutdown();
         self.core.exiting = true;
-        iced::exit()
+        self.core.prompt_composing = false;
+        // Destroy the window's XIM context while its event receiver is alive.
+        // Exiting the event loop first can abort winit 0.30 on X11 if an IME
+        // sends one last preedit callback during XDestroyIC.
+        window::close(self.window).chain(Task::perform(
+            async {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            },
+            |_| Message::ExitReady,
+        ))
     }
     fn save_project(&mut self) -> Result<(), String> {
         let mut p = self
@@ -1367,16 +1621,29 @@ impl App {
                 ])
                 .padding([8, 12]),
                 container(content)
-                    .padding(if self.width < 700. { 16 } else { 32 })
+                    .padding(if self.workspace_width() < 700. {
+                        16
+                    } else {
+                        24
+                    })
                     .width(Fill)
                     .height(Fill)
             ]
             .into()
         };
         let main = container(main).width(Fill).height(Fill);
-        let layout: Element<'_, Message> = if self.sidebar && self.width >= 760. {
-            row![self.sidebar_view(), main].height(Fill).into()
-        } else if self.sidebar {
+        let layout: Element<'_, Message> = if self.sidebar_docked() {
+            let splitter = widget::mouse_area(
+                container(widget::rule::vertical(1))
+                    .center_x(5)
+                    .height(Fill),
+            )
+            .interaction(iced::mouse::Interaction::ResizingHorizontally)
+            .on_press(Message::SidebarResizeStart);
+            row![self.sidebar_view(), splitter, main]
+                .height(Fill)
+                .into()
+        } else if self.sidebar_overlay {
             let backdrop =
                 widget::mouse_area(container(space()).width(Fill).height(Fill).style(|_| {
                     container::Style {
@@ -1390,6 +1657,12 @@ impl App {
             main.into()
         };
         let mut root = column![layout].height(Fill);
+        if self.logical_height() >= 420. {
+            // Whole chrome extents avoid a shared antialiased clip pixel at 150%.
+            root = root
+                .push(container(widget::rule::horizontal(1)).height(2))
+                .push(self.status_bar());
+        }
         if self.core.show_exit_confirmation {
             root = root.push(
                 container(
@@ -1412,14 +1685,71 @@ impl App {
         }
         root.into()
     }
+    fn status_bar(&self) -> Element<'_, Message> {
+        let c = &self.core;
+        let colors = c.settings.theme.colors();
+        let state = if !c.approvals.is_empty() {
+            self.label("확인 필요", "Needs attention")
+        } else if c.needs_auth {
+            self.label("로그인 필요", "Sign in required")
+        } else if c.loading {
+            self.label("연결 중", "Connecting")
+        } else if c.busy {
+            self.label("작업 중", "Working")
+        } else if c.ready {
+            self.label("연결됨", "Connected")
+        } else {
+            self.label("연결 안 됨", "Disconnected")
+        };
+        let running = c.running_count();
+        let state = if running > 0 {
+            format!("{state} · {} {running}", self.label("실행", "running"))
+        } else {
+            state.to_owned()
+        };
+        let reserved = if self.logical_width() >= 1000. {
+            540.
+        } else {
+            260.
+        };
+        let path_budget = ((self.logical_width() - reserved).max(80.) / 12.) as usize;
+        let path = elide_path(&c.settings.cwd, path_budget);
+        let mut bar = row![
+            widget::tooltip(
+                text(path).size(12).color(colors.muted),
+                text(&c.settings.cwd).size(12),
+                widget::tooltip::Position::Top
+            ),
+            space().width(Fill),
+            text(state).size(12).color(colors.muted),
+        ]
+        .spacing(16)
+        .align_y(iced::Center);
+        if self.logical_width() >= 1000. {
+            bar = bar.push(
+                text(self.label(
+                    "Enter 전송 · Shift+Enter 줄바꿈",
+                    "Enter send · Shift+Enter newline",
+                ))
+                .size(12)
+                .color(colors.muted),
+            );
+        }
+        container(bar)
+            .padding([5, 12])
+            .height(28)
+            .align_y(iced::Center)
+            .width(Fill)
+            .into()
+    }
     fn sidebar_view(&self) -> Element<'_, Message> {
         use crate::icons::Kind;
         let c = self.core.settings.theme.colors();
         let top = row![
-            text("Codex Mini").size(15).width(Fill),
+            text("Moru").size(15).width(Fill),
             self.icon_button(
                 Kind::Sidebar,
-                self.label("사이드바 닫기", "Close sidebar"),
+                self.label("사이드바 닫기 (Ctrl+B)", "Close sidebar (Ctrl+B)"),
                 Message::Sidebar
             )
         ]
@@ -1433,11 +1763,11 @@ impl App {
                 .spacing(12)
                 .align_y(iced::Center)
             )
-            .padding([10, 12])
+            .padding([8, 10])
             .width(Fill)
             .style(self.nav_style(false))
             .on_press(Message::NewChat),
-            space().height(22),
+            space().height(12),
             row![
                 text(self.label("프로젝트", "Projects"))
                     .size(12)
@@ -1459,18 +1789,29 @@ impl App {
             items = items.push(
                 button(
                     row![
-                        text(&p.name).size(14).width(Fill),
-                        text(if running { "·" } else { "" }).size(18)
+                        text(elide(
+                            &p.name,
+                            ((self.sidebar_width() - 100.) / 14.) as usize
+                        ))
+                        .size(14)
+                        .width(Fill),
+                        text(if running {
+                            self.label("실행", "Running")
+                        } else {
+                            ""
+                        })
+                        .size(12)
+                        .color(c.muted)
                     ]
                     .align_y(iced::Center),
                 )
-                .padding([9, 12])
+                .padding([7, 10])
                 .width(Fill)
                 .style(self.nav_style(active))
                 .on_press(Message::SelectProject(p.id)),
             );
         }
-        items = items.push(space().height(22)).push(
+        items = items.push(space().height(12)).push(
             container(text(self.label("대화", "Chats")).size(12).color(c.muted)).padding([0, 12]),
         );
         for r in self
@@ -1489,14 +1830,17 @@ impl App {
             let title = format!(
                 "{}{}",
                 if needs_attention { "! " } else { "" },
-                title.chars().take(25).collect::<String>()
+                elide(title, ((self.sidebar_width() - 76.) / 13.) as usize)
             );
             items = items.push(
                 row![
                     button(text(title).size(13))
-                        .padding([10, 12])
+                        .padding([7, 10])
                         .width(Fill)
-                        .style(self.nav_style(self.core.thread_id.as_deref() == Some(&r.id)))
+                        .style(self.nav_style(
+                            self.page == Page::Chat
+                                && self.core.thread_id.as_deref() == Some(&r.id)
+                        ))
                         .on_press(Message::Resume(r.id.clone())),
                     self.icon_button(
                         Kind::More,
@@ -1578,14 +1922,22 @@ impl App {
                 scrollable(items).height(Fill),
                 button(foot)
                     .width(Fill)
-                    .padding([14, 12])
+                    .padding([8, 10])
                     .style(self.nav_style(self.page == Page::Settings))
-                    .on_press(Message::Page(Page::Settings))
+                    .on_press(Message::Page(Page::Settings)),
+                row![
+                    self.small_button(self.label("사용량", "Usage"), Message::Page(Page::Usage)),
+                    self.small_button(
+                        self.label("리소스", "Resources"),
+                        Message::Page(Page::Resources)
+                    )
+                ]
+                .spacing(4)
             ]
             .spacing(4),
         )
-        .padding(12)
-        .width(if self.width < 760. { 210 } else { 244 })
+        .padding(10)
+        .width(self.sidebar_width())
         .height(Fill)
         .style(move |_| container::Style {
             background: Some(c.sidebar.into()),
@@ -1622,39 +1974,62 @@ impl App {
                 .unwrap_or(&c.settings.model)
         };
         let mut header = row![].spacing(6).align_y(iced::Center);
-        if !self.sidebar {
+        if !self.sidebar_docked() {
             header = header
                 .push(self.icon_button(
                     Kind::Sidebar,
-                    self.label("사이드바 열기", "Open sidebar"),
+                    self.label("사이드바 열기 (Ctrl+B)", "Open sidebar (Ctrl+B)"),
                     Message::Sidebar,
                 ))
                 .push(self.icon_button(
                     Kind::NewChat,
-                    self.label("새 대화", "New chat"),
+                    self.label("새 대화 (Ctrl+N)", "New chat (Ctrl+N)"),
                     Message::NewChat,
                 ));
         }
-        header = header
-            .push(
-                button(
-                    row![
-                        text(model).size(17),
-                        crate::icons::view(Kind::Down, colors.muted, 12.)
-                    ]
-                    .spacing(6)
-                    .align_y(iced::Center),
-                )
-                .padding([9, 10])
-                .style(button::text)
-                .on_press_maybe((c.ready && !c.needs_auth).then_some(Message::Menu(Popup::Model))),
+        let project = c.settings.active().map_or("Codex", |p| p.name.as_str());
+        let title = c
+            .settings
+            .recent
+            .iter()
+            .find(|r| Some(&r.id) == c.thread_id.as_ref())
+            .map_or(
+                if c.thread_id.is_some() {
+                    self.label("대화", "Chat")
+                } else {
+                    self.label("새 대화", "New chat")
+                },
+                |r| r.title.lines().next().unwrap_or(&r.title),
+            );
+        let title_budget = ((self.workspace_width() - 320.).max(70.) / 14.) as usize;
+        header = header.push(
+            column![
+                text(elide(project, title_budget)).size(14),
+                text(elide(title, title_budget))
+                    .size(12)
+                    .color(colors.muted)
+            ]
+            .spacing(2)
+            .width(Fill),
+        );
+        header = header.push(
+            button(
+                row![
+                    text(elide(model, 18)).size(13),
+                    crate::icons::view(Kind::Down, colors.muted, 12.)
+                ]
+                .spacing(6)
+                .align_y(iced::Center),
             )
-            .push(space().width(Fill));
+            .padding([9, 10])
+            .style(button::text)
+            .on_press_maybe((c.ready && !c.needs_auth).then_some(Message::Menu(Popup::Model))),
+        );
         if !c.ready && !c.loading && !c.transcript.messages.is_empty() {
             header =
                 header.push(self.small_button(self.label("연결", "Connect"), Message::Connect));
         }
-        if c.ready && !c.needs_auth {
+        if c.ready && !c.needs_auth && self.workspace_width() >= 600. {
             header = header.push(
                 self.small_button(self.label("사용량", "Usage"), Message::Menu(Popup::Usage)),
             );
@@ -1664,12 +2039,23 @@ impl App {
             self.label("대화 메뉴", "Chat menu"),
             Message::Menu(Popup::Chat),
         ));
-        let mut body = column![container(header).padding([6, 12])].height(Fill);
+        let mut body = column![
+            container(header)
+                .padding([7, 12])
+                .height(52)
+                .align_y(iced::Center),
+            container(widget::rule::horizontal(1)).height(2)
+        ]
+        .height(Fill);
         if matches!(self.popup, Some(Popup::Model | Popup::Chat | Popup::Usage)) {
             body = body.push(container(self.popup_view()).padding([0, 24]));
         }
-        let gutter = if self.width < 760. { 18 } else { 40 };
-        let mut messages = column![].spacing(28);
+        let gutter = if self.workspace_width() < 600. {
+            12
+        } else {
+            24
+        };
+        let mut messages = column![].width(Fill).spacing(20);
         if c.history_cursor.is_some() {
             messages = messages.push(
                 self.small_button(self.label("이전 대화", "Earlier messages"), Message::Older),
@@ -1692,7 +2078,37 @@ impl App {
             .iter()
             .skip(c.transcript.messages.len().saturating_sub(self.visible))
         {
-            messages = messages.push(self.message_view(m));
+            if self.raw.contains_key(&m.id) || !self.retain_layout() {
+                messages = messages.push(self.message_view(m));
+            } else {
+                let mut hash = std::collections::hash_map::DefaultHasher::new();
+                (
+                    &m.id,
+                    &m.title,
+                    &m.body,
+                    m.tool,
+                    self.expanded.contains(&m.id),
+                    c.settings.language == Language::English,
+                    c.settings.theme == Theme::Light,
+                    c.settings.zoom_percent,
+                )
+                    .hash(&mut hash);
+                messages = messages.push(widget::lazy(hash.finish(), move |_| {
+                    let key = format!("{}/{}", c.thread_id.as_deref().unwrap_or("new"), m.id);
+                    let markdown = self
+                        .markdown
+                        .get(&key)
+                        .map(|cache| cache.parsed.items().to_vec())
+                        .unwrap_or_default();
+                    crate::message_card::view(
+                        m.clone(),
+                        markdown,
+                        c.settings.theme,
+                        c.settings.language,
+                        self.expanded.contains(&m.id),
+                    )
+                }));
+            }
         }
         if c.transcript.messages.is_empty() && c.approvals.is_empty() && (!c.ready || c.needs_auth)
         {
@@ -1703,30 +2119,30 @@ impl App {
                     .padding(gutter),
             );
         } else if c.transcript.messages.is_empty() && c.approvals.is_empty() {
-            body = body.push(space().height(Fill)).push(
-                container(
-                    text(self.label("무엇을 작업할까요?", "What are we working on?")).size(26),
-                )
-                .center_x(Fill),
+            body = body.push(
+                container(column![
+                    text(self.label("새 작업을 시작하세요", "Start a new task")).size(20),
+                    text(self.label("아래에 작업을 입력하세요. 프로젝트와 대화는 왼쪽에서 전환할 수 있습니다.",
+                        "Describe your task below. Switch projects and chats in the sidebar.")).size(14).color(colors.muted)
+                ].spacing(10)).padding([24, gutter]).width(Fill).height(Fill)
             );
-            body = body
-                .push(
-                    container(container(self.composer_view()).max_width(736).width(Fill))
-                        .center_x(Fill)
-                        .padding([24, gutter]),
-                )
-                .push(space().height(Fill));
+            body = body.push(
+                container(container(self.composer_view()).max_width(960).width(Fill))
+                    .center_x(Fill)
+                    .padding([12, gutter]),
+            );
         } else {
             let history = scrollable(
-                container(container(messages).width(Fill).max_width(736))
+                container(container(messages).width(Fill).max_width(960))
                     .center_x(Fill)
-                    .padding([24, gutter]),
+                    .padding([20, gutter]),
             )
             .id(self.scroll.clone())
             .on_scroll(|v| Message::Scrolled(v.relative_offset().y >= 0.98))
             .height(Fill);
             body = body.push(history);
-            let mut bottom = column![].spacing(12);
+            let tight = self.logical_height() < 460.;
+            let mut bottom = column![].spacing(if tight { 8 } else { 12 });
             if c.delete_chat.is_some() {
                 bottom = bottom.push(
                     container(
@@ -1756,9 +2172,9 @@ impl App {
             }
             bottom = bottom.push(self.composer_view());
             body = body.push(
-                container(container(bottom).max_width(736).width(Fill))
+                container(container(bottom).max_width(960).width(Fill))
                     .center_x(Fill)
-                    .padding([12, gutter]),
+                    .padding([if tight { 6 } else { 12 }, gutter]),
             );
         }
         body.into()
@@ -1774,7 +2190,7 @@ impl App {
                         ..Default::default()
                     },
                 )))
-                .max_height((self.height - 310.).clamp(120., 340.));
+                .max_height((self.logical_height() - 310.).clamp(120., 340.));
                 return container(
                     column![
                         summary,
@@ -1813,6 +2229,7 @@ impl App {
                 );
             }
             _ => {
+                content = content.push(self.zoom_controls());
                 content = content
                     .push(text(c.settings.active().map_or("", |p| p.name.as_str())).size(14))
                     .push(
@@ -2042,10 +2459,15 @@ impl App {
     fn composer_view(&self) -> Element<'_, Message> {
         use crate::icons::Kind;
         let c = &self.core;
+        let tight = self.logical_height() < 460.;
         let colors = c.settings.theme.colors();
         let editor = text_editor(&self.composer)
             .id(self.composer_id.clone())
-            .placeholder(self.label("메시지 입력", "Message Codex"))
+            .placeholder(if c.prompt_composing {
+                ""
+            } else {
+                self.label("메시지 입력", "Message Codex")
+            })
             .on_action(Message::Compose)
             .key_binding(move |event| {
                 if c.prompt_composing
@@ -2056,13 +2478,13 @@ impl App {
                     composer_binding(event)
                 }
             })
-            .size(16)
+            .size(15)
             .line_height(1.5)
             .padding(0)
             .height(Length::Fixed(if c.approvals.is_empty() {
                 (self.composer.line_count().min(5) as f32 * 24.).clamp(42., 120.)
             } else {
-                34.
+                if tight { 24. } else { 34. }
             }))
             .style(move |_, _| text_editor::Style {
                 background: iced::Color::TRANSPARENT.into(),
@@ -2078,13 +2500,32 @@ impl App {
         )]
         .spacing(8)
         .align_y(iced::Center);
-        if c.auto_accept {
-            controls = controls.push(
-                text(self.label("자동수락 켜짐", "Auto-accept on"))
-                    .size(12)
-                    .color(colors.muted),
-            );
-        }
+        controls = controls.push(widget::tooltip(
+            button(
+                text(self.label(
+                    if c.auto_accept {
+                        "자동 수락 켜짐"
+                    } else {
+                        "자동 수락 꺼짐"
+                    },
+                    if c.auto_accept {
+                        "Auto-accept on"
+                    } else {
+                        "Auto-accept off"
+                    },
+                ))
+                .size(12),
+            )
+            .padding([6, 8])
+            .style(self.nav_style(c.auto_accept))
+            .on_press(Message::AutoAccept(!c.auto_accept)),
+            text(self.label(
+                "승인 요청을 자동으로 수락합니다. 질문에는 직접 답합니다.",
+                "Automatically accepts approvals. Questions still need your answer.",
+            ))
+            .size(12),
+            widget::tooltip::Position::Top,
+        ));
         controls = controls.push(space().width(Fill));
         if !self.follow_bottom {
             controls = controls.push(self.icon_button(
@@ -2170,10 +2611,10 @@ impl App {
             );
         }
         area.push(
-            container(column![editor, controls].spacing(8))
-                .padding([14, 16])
+            container(column![editor, controls].spacing(if tight { 6 } else { 8 }))
+                .padding(if tight { [8, 10] } else { [14, 16] })
                 .width(Fill)
-                .style(self.surface(24.)),
+                .style(self.surface(10.)),
         )
         .into()
     }
@@ -2260,6 +2701,7 @@ impl App {
 
     fn approval_view(&self) -> Element<'_, Message> {
         let a = self.core.approvals.front().expect("approval");
+        let tight = self.logical_height() < 400.;
         let mut details = column![].spacing(8);
         let actions: Element<'_, Message>;
         if a.method == "item/tool/requestUserInput" {
@@ -2319,19 +2761,74 @@ impl App {
         }
         container(
             column![
-                text(self.label("확인·답변 필요", "Your attention is needed")).size(15),
-                scrollable(details)
-                    .width(Fill)
-                    .height(Length::Fixed((self.height - 380.0).clamp(45.0, 160.0))),
+                text(self.label("확인·답변 필요", "Your attention is needed")).size(if tight {
+                    13
+                } else {
+                    15
+                }),
+                scrollable(details).width(Fill).height(Length::Fixed(
+                    (self.logical_height() - 380.0).clamp(if tight { 32.0 } else { 45.0 }, 160.0)
+                )),
                 actions
             ]
-            .spacing(8)
+            .spacing(if tight { 6 } else { 8 })
             .width(Fill),
         )
         .width(Fill)
-        .padding(12)
+        .padding(if tight { 10 } else { 12 })
         .style(container::bordered_box)
         .into()
+    }
+}
+
+fn elide(value: &str, limit: usize) -> String {
+    if value.chars().count() <= limit {
+        value.to_owned()
+    } else {
+        value
+            .chars()
+            .take(limit.saturating_sub(1))
+            .chain(['…'])
+            .collect()
+    }
+}
+
+fn elide_path(value: &str, limit: usize) -> String {
+    let count = value.chars().count();
+    if count <= limit {
+        value.to_owned()
+    } else {
+        std::iter::once('…')
+            .chain(value.chars().skip(count - limit.saturating_sub(1)))
+            .collect()
+    }
+}
+
+fn workspace_shortcut(
+    key: &iced::keyboard::Key,
+    modifiers: iced::keyboard::Modifiers,
+) -> Option<Message> {
+    if !modifiers.command() || modifiers.alt() || modifiers.shift() {
+        return None;
+    }
+    match key.as_ref() {
+        iced::keyboard::Key::Character("n" | "N") => Some(Message::NewChat),
+        iced::keyboard::Key::Character("b" | "B") => Some(Message::Sidebar),
+        iced::keyboard::Key::Character(",") => Some(Message::Page(Page::Settings)),
+        iced::keyboard::Key::Character("l" | "L") => Some(Message::FocusComposer),
+        _ => None,
+    }
+}
+
+fn zoom_shortcut(key: &iced::keyboard::Key, modifiers: iced::keyboard::Modifiers) -> Option<i16> {
+    if !modifiers.command() || modifiers.alt() {
+        return None;
+    }
+    match key.as_ref() {
+        iced::keyboard::Key::Character("+" | "=") => Some(10),
+        iced::keyboard::Key::Character("-" | "_") => Some(-10),
+        iced::keyboard::Key::Character("0") => Some(0),
+        _ => None,
     }
 }
 
@@ -2352,6 +2849,11 @@ impl App {
         label: impl Into<String>,
         control: impl Into<Element<'a, Message>>,
     ) -> Element<'a, Message> {
+        if self.logical_width() < 650. {
+            return column![text(label.into()).size(14), control.into()]
+                .spacing(6)
+                .into();
+        }
         row![
             container(text(label.into()).size(14))
                 .width(136)
@@ -2378,6 +2880,7 @@ impl App {
         let mut content = column![
             self.heading(self.label("설정", "Settings")),
             text(self.label("일반", "General")).size(16),
+            self.zoom_controls(),
             self.settings_row(
                 self.label("언어", "Language"),
                 container(
@@ -3155,7 +3658,7 @@ fn usage_row(record: &crate::usage::Record) -> Element<'static, Message> {
 }
 
 fn populate_preview(core: &mut MiniApp) {
-    core.settings.projects[0].name = "codex-mini".into();
+    core.settings.projects[0].name = "moru".into();
     core.settings.model = "gpt-6".into();
     core.settings.effort = "medium".into();
     core.models = vec![
@@ -3191,7 +3694,7 @@ fn populate_preview(core: &mut MiniApp) {
             + 7200;
         core.rate_limits.update(&json!({"rateLimits":{"limitId":"codex","primary":{"usedPercent":25,"windowDurationMins":300,"resetsAt":reset},"secondary":{"usedPercent":40,"windowDurationMins":10080,"resetsAt":reset+86400}}}), true);
         core.meter.attach("preview", true);
-        core.meter.begin("codex-mini", "gpt-6", "medium", "base");
+        core.meter.begin("moru", "gpt-6", "medium", "base");
         core.meter.turn("preview-turn");
         core.meter.update(&json!({"threadId":"preview","turnId":"preview-turn","tokenUsage":{"total":{"inputTokens":24000,"cachedInputTokens":16000,"outputTokens":1200,"reasoningOutputTokens":900,"totalTokens":25200},"last":{"inputTokens":24000,"outputTokens":1200,"totalTokens":25200},"modelContextWindow":128000}}));
         core.meter.finish("completed");
@@ -3217,19 +3720,78 @@ fn populate_preview(core: &mut MiniApp) {
     }
 }
 
+#[cfg(all(test, not(feature = "gpu")))]
+#[path = "scroll_render_tests.rs"]
+mod scroll_render_tests;
+
+#[cfg(all(test, not(feature = "gpu")))]
+#[path = "workspace_render_tests.rs"]
+mod workspace_render_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn fixture() -> App {
+
+    #[test]
+    fn startup_window_fits_hidpi_screens_independently_of_ui_zoom() {
+        let physical_screen = iced::Size::new(2304., 1440.);
+        for dpi in [1., 1.5, 7. / 3.] {
+            let screen = physical_screen / dpi;
+            for zoom in [0.75, 1., 1.5, 2.] {
+                let placement = startup_placement(
+                    DESKTOP_SIZE,
+                    Some(screen / zoom),
+                    Some(iced::Point::ORIGIN),
+                    zoom,
+                );
+                let expected = DESKTOP_SIZE.min(screen * 0.8);
+                assert!((placement.size.width - expected.width).abs() < 0.001);
+                assert!((placement.size.height - expected.height).abs() < 0.001);
+                assert_eq!(placement.min_size, MIN_WINDOW_SIZE);
+                let position = placement.position.unwrap();
+                assert!((position.x * 2. + placement.size.width - screen.width).abs() < 0.001);
+                assert!((position.y * 2. + placement.size.height - screen.height).abs() < 0.001);
+                assert!(position.x > 0. && position.y > 0.);
+            }
+        }
+    }
+
+    #[test]
+    fn startup_window_preserves_monitor_origin_and_fits_its_minimum() {
+        let screen = iced::Size::new(640., 480.);
+        let origin = iced::Point::new(-640., 120.);
+        let placement = startup_placement(DESKTOP_SIZE, Some(screen), Some(origin), 1.);
+        assert_eq!(placement.size, iced::Size::new(512., 384.));
+        assert_eq!(placement.min_size, placement.size);
+        assert_eq!(placement.position, Some(iced::Point::new(-576., 168.)));
+
+        let compact = startup_placement(MIN_WINDOW_SIZE, Some(DESKTOP_SIZE), None, 1.);
+        assert_eq!(compact.size, MIN_WINDOW_SIZE);
+        assert!(
+            compact.position.is_none(),
+            "Wayland controls its own placement"
+        );
+
+        let fallback = startup_placement(DESKTOP_SIZE, None, None, 1.5);
+        assert_eq!(fallback.size, DESKTOP_SIZE);
+        assert_eq!(fallback.min_size, MIN_WINDOW_SIZE);
+        assert!(fallback.position.is_none());
+    }
+
+    pub(super) fn fixture() -> App {
         let wake = Wake::default();
         let core = MiniApp::new_with_services(&wake, Settings::default(), "unused".into(), false);
         App {
+            retain_message_layout: true,
+            activation: crate::instance::Activation::default(),
             popup: None,
             core,
             wake,
             window: window::Id::unique(),
             page: Page::Chat,
             sidebar: true,
+            sidebar_overlay: false,
+            sidebar_dragging: false,
             width: 940.,
             height: 700.,
             composer: text_editor::Content::new(),
@@ -3294,6 +3856,251 @@ mod tests {
         assert!(app.core.pending.is_empty());
         let _ = app.update(Message::Composing(false));
         assert!(!app.core.prompt_composing);
+    }
+    #[test]
+    fn korean_typing_and_preedit_do_not_rescan_history_or_schedule_scroll() {
+        let mut app = fixture();
+        app.core
+            .transcript
+            .put("m", "CODEX", "**기존 응답**", false, false);
+        app.sync();
+        let cached = app.markdown.values().next().unwrap().source.clone();
+        app.core
+            .transcript
+            .put("m", "CODEX", "**다음 응답**", false, false);
+        for ch in "한글을 바로 입력합니다".chars() {
+            assert_eq!(app.update(Message::Composing(true)).units(), 0);
+            assert_eq!(
+                app.update(Message::Compose(text_editor::Action::Edit(
+                    text_editor::Edit::Insert(ch)
+                )))
+                .units(),
+                0
+            );
+        }
+        assert_eq!(app.core.prompt, "한글을 바로 입력합니다");
+        assert_eq!(app.composer.text(), app.core.prompt);
+        assert_eq!(app.markdown.values().next().unwrap().source, cached);
+        assert_eq!(app.update(Message::Composing(false)).units(), 0);
+        assert_eq!(app.update(Message::Scrolled(false)).units(), 0);
+        let _ = app.update(Message::Wake);
+        assert_eq!(
+            app.markdown.values().next().unwrap().source,
+            "**다음 응답**"
+        );
+        assert!(!app.follow_bottom);
+    }
+    #[cfg(not(feature = "gpu"))]
+    #[test]
+    fn editor_redraws_each_korean_preedit_before_committing_the_syllable() {
+        use iced::advanced::{Layout, Shell, layout, mouse, widget::Tree};
+        crate::typography::initialize();
+        let mut app = fixture();
+        let _ = app.update(Message::Composing(true));
+        let renderer = iced::Renderer::new(iced::Font::DEFAULT, iced::Pixels(14.));
+        let mut editor = app.composer_view();
+        let mut tree = Tree::new(editor.as_widget());
+        let node = editor.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(iced::Size::ZERO, iced::Size::new(600., 220.)),
+        );
+        let layout = Layout::new(&node);
+        let viewport = iced::Rectangle::with_size(iced::Size::new(600., 220.));
+        let cursor = mouse::Cursor::Available(iced::Point::new(25., 25.));
+        let mut clipboard = iced::advanced::clipboard::Null;
+        let mut messages = Vec::new();
+        editor.as_widget_mut().update(
+            &mut tree,
+            &iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            layout,
+            cursor,
+            &renderer,
+            &mut clipboard,
+            &mut Shell::new(&mut messages),
+            &viewport,
+        );
+        for syllable in ["ㅎ", "하", "한"] {
+            let mut shell = Shell::new(&mut messages);
+            editor.as_widget_mut().update(
+                &mut tree,
+                &iced::Event::InputMethod(iced::advanced::input_method::Event::Preedit(
+                    syllable.into(),
+                    Some(0..syllable.len()),
+                )),
+                layout,
+                cursor,
+                &renderer,
+                &mut clipboard,
+                &mut shell,
+                &viewport,
+            );
+            assert_eq!(shell.redraw_request(), window::RedrawRequest::NextFrame);
+            editor.as_widget_mut().update(
+                &mut tree,
+                &iced::Event::Window(window::Event::RedrawRequested(std::time::Instant::now())),
+                layout,
+                cursor,
+                &renderer,
+                &mut clipboard,
+                &mut shell,
+                &viewport,
+            );
+            match shell.input_method() {
+                iced::advanced::InputMethod::Enabled {
+                    preedit: Some(preedit),
+                    ..
+                } => {
+                    assert_eq!(preedit.content, syllable);
+                    assert_eq!(preedit.selection, Some(0..syllable.len()));
+                }
+                other => panic!("preedit was not visible: {other:?}"),
+            }
+        }
+        editor.as_widget_mut().update(
+            &mut tree,
+            &iced::Event::InputMethod(iced::advanced::input_method::Event::Commit("한".into())),
+            layout,
+            cursor,
+            &renderer,
+            &mut clipboard,
+            &mut Shell::new(&mut messages),
+            &viewport,
+        );
+        drop(editor);
+        for message in messages {
+            let _ = app.update(message);
+        }
+        assert_eq!(app.composer.text(), "한");
+        assert_eq!(app.core.prompt, "한");
+    }
+    #[cfg(not(feature = "gpu"))]
+    #[test]
+    fn retained_messages_keep_the_same_visible_geometry_as_normal_messages() {
+        use iced::advanced::{layout, widget::Tree};
+        fn bounds(node: &layout::Node, output: &mut Vec<iced::Rectangle>) {
+            output.push(node.bounds());
+            for child in node.children() {
+                bounds(child, output);
+            }
+        }
+        crate::typography::initialize();
+        let mut app = fixture();
+        app.sidebar = false;
+        populate_preview(&mut app.core);
+        app.sync();
+        let renderer = iced::Renderer::new(iced::Font::DEFAULT, iced::Pixels(14.));
+        let limits = layout::Limits::new(iced::Size::ZERO, iced::Size::new(560., 440.));
+        let mut layouts = Vec::new();
+        for retained in [false, true] {
+            app.retain_message_layout = retained;
+            let mut element = app.view(app.window);
+            let mut tree = Tree::new(element.as_widget());
+            let node = element
+                .as_widget_mut()
+                .layout(&mut tree, &renderer, &limits);
+            let mut rectangles = Vec::new();
+            bounds(&node, &mut rectangles);
+            layouts.push(rectangles);
+        }
+        assert_eq!(
+            layouts[0], layouts[1],
+            "caching must preserve message widths, wrapping, and height"
+        );
+    }
+    #[cfg(not(feature = "gpu"))]
+    #[test]
+    #[ignore = "manual warmed comparison of long-history input layout"]
+    fn measure_long_history_input_layout() {
+        use iced::advanced::{layout, widget::Tree};
+        crate::typography::initialize();
+        let mut app = fixture();
+        app.sidebar = false;
+        for index in 0..40 {
+            app.core.transcript.put(&format!("m{index}"), "CODEX",
+                &format!("## 메시지 {index}\n\n{}", "한글 입력과 긴 응답을 함께 표시하는 성능 검사입니다. **입력 반응**을 확인합니다.\n\n".repeat(12)), false, false);
+        }
+        app.sync();
+        let renderer = iced::Renderer::new(iced::Font::DEFAULT, iced::Pixels(14.));
+        let limits = layout::Limits::new(iced::Size::ZERO, iced::Size::new(800., 560.));
+        for retained in [false, true] {
+            app.retain_message_layout = retained;
+            let mut tree = {
+                let element = app.view(app.window);
+                Tree::new(element.as_widget())
+            };
+            let mut times = Vec::new();
+            for index in 0..40 {
+                let start = std::time::Instant::now();
+                let _ = app.update(Message::Compose(text_editor::Action::Edit(
+                    text_editor::Edit::Insert('한'),
+                )));
+                let mut element = app.view(app.window);
+                tree.diff(element.as_widget());
+                let _ = element
+                    .as_widget_mut()
+                    .layout(&mut tree, &renderer, &limits);
+                if index >= 5 {
+                    times.push(start.elapsed().as_secs_f64() * 1000.);
+                }
+            }
+            times.sort_by(f64::total_cmp);
+            eprintln!(
+                "input-layout retained={retained}: median={:.3}ms p95={:.3}ms",
+                times[times.len() / 2],
+                times[times.len() * 95 / 100]
+            );
+        }
+    }
+    #[test]
+    fn zoom_changes_everything_with_limits_reset_and_ime_safe_shortcuts() {
+        let mut app = fixture();
+        app.core.prompt = "작성 중인 한글".into();
+        app.sync();
+        let _ = app.update(Message::Composing(true));
+        let _ = app.update(Message::Zoom(50));
+        assert_eq!(app.core.settings.zoom_percent, 150);
+        assert!(!app.sidebar_docked());
+        assert!(
+            app.sidebar,
+            "zoom must preserve the desktop navigation preference"
+        );
+        assert!(app.core.prompt_composing);
+        assert_eq!(app.composer.text(), "작성 중인 한글");
+        let _ = app.update(Message::Zoom(-500));
+        assert_eq!(app.core.settings.zoom_percent, 75);
+        let _ = app.update(Message::Zoom(500));
+        assert_eq!(app.core.settings.zoom_percent, 200);
+        let _ = app.update(Message::Zoom(0));
+        assert_eq!(app.core.settings.zoom_percent, 100);
+        let command = iced::keyboard::Modifiers::COMMAND;
+        for (key, expected) in [("+", 10), ("=", 10), ("-", -10), ("0", 0)] {
+            assert_eq!(
+                zoom_shortcut(&iced::keyboard::Key::Character(key.into()), command),
+                Some(expected)
+            );
+            assert_eq!(
+                zoom_shortcut(
+                    &iced::keyboard::Key::Character(key.into()),
+                    iced::keyboard::Modifiers::empty()
+                ),
+                None
+            );
+        }
+    }
+    #[test]
+    fn direct_auto_accept_toggle_accepts_approvals_and_can_be_turned_off() {
+        let mut app = fixture();
+        let _ = app.update(Message::AutoAccept(true));
+        assert!(app.core.auto_accept);
+        app.core.server_request(json!({"id":"q","method":"item/tool/requestUserInput","params":{"questions":[{"id":"q","question":"확인해 주세요"}]}}));
+        assert_eq!(
+            app.core.approvals.len(),
+            1,
+            "questions still require an answer"
+        );
+        let _ = app.update(Message::AutoAccept(false));
+        assert!(!app.core.auto_accept);
     }
     #[test]
     fn cancelled_queue_restores_text_without_overwriting_newer_drafts() {
@@ -3399,19 +4206,84 @@ mod tests {
     }
 
     #[test]
-    fn narrowing_the_window_closes_the_sidebar_without_losing_the_draft() {
+    fn navigation_returns_after_resizing_and_zooming_without_losing_the_draft() {
         let mut app = fixture();
         app.core.prompt = "draft 한글".into();
         let _ = app.update(Message::Window(
             app.window,
             window::Event::Resized(iced::Size::new(560., 440.)),
         ));
-        assert!(!app.sidebar);
+        assert!(!app.sidebar_docked());
+        assert!(app.sidebar);
         assert_eq!(app.core.prompt, "draft 한글");
         let _ = app.update(Message::Sidebar);
-        assert!(app.sidebar);
+        assert!(app.sidebar_overlay);
         let _ = app.view(app.window);
         let _ = app.update(Message::Dismiss);
-        assert!(!app.sidebar);
+        assert!(!app.sidebar_overlay);
+        let _ = app.update(Message::Window(
+            app.window,
+            window::Event::Resized(DESKTOP_SIZE),
+        ));
+        assert!(app.sidebar_docked());
+        let _ = app.update(Message::Zoom(50));
+        assert!(!app.sidebar_docked());
+        let _ = app.update(Message::Zoom(0));
+        assert!(app.sidebar_docked());
+        assert_eq!(app.core.prompt, "draft 한글");
+        let _ = app.update(Message::Sidebar);
+        assert!(!app.sidebar_docked());
+        assert!(!app.core.settings.sidebar_visible);
+        let _ = app.update(Message::Window(
+            app.window,
+            window::Event::Resized(iced::Size::new(560., 440.)),
+        ));
+        let _ = app.update(Message::Window(
+            app.window,
+            window::Event::Resized(DESKTOP_SIZE),
+        ));
+        assert!(
+            !app.sidebar_docked(),
+            "explicitly hidden navigation stays hidden"
+        );
+    }
+
+    #[test]
+    fn resizing_navigation_is_bounded_and_stops_on_release() {
+        let mut app = fixture();
+        let _ = app.update(Message::SidebarResizeStart);
+        assert!(app.sidebar_dragging);
+        let _ = app.update(Message::SidebarResizeAt(120.));
+        assert_eq!(app.sidebar_width(), 200.);
+        let _ = app.update(Message::SidebarResizeAt(450.));
+        assert_eq!(app.sidebar_width(), 340.);
+        let _ = app.update(Message::SidebarResizeAt(280.));
+        let _ = app.update(Message::SidebarResizeEnd);
+        let _ = app.update(Message::SidebarResizeAt(220.));
+        assert_eq!(app.sidebar_width(), 280.);
+        assert!(!app.sidebar_dragging);
+    }
+
+    #[test]
+    fn workspace_shortcuts_focus_input_without_discarding_korean_drafts() {
+        let mut app = fixture();
+        app.core.prompt = "작성 중인 한글".into();
+        app.page = Page::Settings;
+        app.popup = Some(Popup::Chat);
+        app.sidebar_overlay = true;
+        let command = iced::keyboard::Modifiers::COMMAND;
+        let message =
+            workspace_shortcut(&iced::keyboard::Key::Character("l".into()), command).unwrap();
+        assert_eq!(app.update(message).units(), 1);
+        assert_eq!(app.page, Page::Chat);
+        assert!(app.popup.is_none());
+        assert!(!app.sidebar_overlay);
+        assert_eq!(app.composer.text(), "작성 중인 한글");
+        for key in ["n", "b", ",", "l"] {
+            let key = iced::keyboard::Key::Character(key.into());
+            assert!(workspace_shortcut(&key, command).is_some());
+            assert!(workspace_shortcut(&key, iced::keyboard::Modifiers::empty()).is_none());
+            assert!(workspace_shortcut(&key, command | iced::keyboard::Modifiers::ALT).is_none());
+        }
     }
 }

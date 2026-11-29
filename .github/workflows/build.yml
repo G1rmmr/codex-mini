@@ -20,7 +20,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Check source and commit privacy
-        run: python3 scripts/check-publication.py --history
+        run: |
+          python3 -m unittest discover -s tests -p test_publication.py
+          python3 scripts/check-publication.py --history
 
   licenses:
     runs-on: ubuntu-24.04
@@ -39,11 +41,13 @@ jobs:
           echo '3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4  /tmp/about.tar.gz' | sha256sum -c -
           tar -xzf /tmp/about.tar.gz -C /tmp
           mkdir -p dist
-          "/tmp/$asset/cargo-about" generate --locked --all-features --fail about.hbs -o dist/THIRD_PARTY_LICENSES.html
+          python3 scripts/generate-licenses.py --check-inventory --cargo-about "/tmp/$asset/cargo-about"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dependency-licenses
-          path: dist/THIRD_PARTY_LICENSES.html
+          path: |
+            dist/THIRD_PARTY_LICENSES.html
+            dist/LICENSES_INFO.json
           if-no-files-found: error
           retention-days: 14
 
@@ -100,7 +104,7 @@ jobs:
         run: cargo check --locked --features gpu
       - name: Linux tray and notification integration
         if: runner.os == 'Linux'
-        run: dbus-run-session -- env CODEX_MINI_PRIVATE_BUS_TEST=1 cargo test --locked native_tray_activation_and_notification -- --ignored --nocapture
+        run: dbus-run-session -- env MORU_PRIVATE_BUS_TEST=1 cargo test --locked native_tray_activation_and_notification -- --ignored --nocapture
       - name: Build Windows
         if: runner.os == 'Windows'
         shell: pwsh
@@ -113,7 +117,7 @@ jobs:
         run: |
           python - <<'PYTHON'
           import os, subprocess
-          exe = './dist/codex-mini' + ('.exe' if os.name == 'nt' else '')
+          exe = './dist/moru' + ('.exe' if os.name == 'nt' else '')
           subprocess.run(['python', 'scripts/check-publication.py', '--binary', exe], check=True)
           PYTHON
       - name: Smoke-test release executable
@@ -121,27 +125,27 @@ jobs:
         run: |
           python - <<'PYTHON'
           import os, subprocess
-          exe = './dist/codex-mini' + ('.exe' if os.name == 'nt' else '')
+          exe = './dist/moru' + ('.exe' if os.name == 'nt' else '')
           result = subprocess.run([exe, '--help'], check=True, capture_output=True, text=True, encoding="utf-8", timeout=15)
           assert 'Enter sends; Shift+Enter' in result.stdout, result.stdout + result.stderr
           PYTHON
       - name: Render Linux UI with the software renderer
         if: runner.os == 'Linux'
         run: |
-          timeout 30s xvfb-run -a ./dist/codex-mini --ui-smoke dist/ui-dark.png
-          timeout 30s xvfb-run -a ./dist/codex-mini --ui-smoke dist/ui-light-compact.png --light --compact
-          timeout 30s xvfb-run -a ./dist/codex-mini --ui-smoke dist/ui-approval-compact.png --compact --approval
-          timeout 30s xvfb-run -a ./dist/codex-mini --ui-smoke dist/ui-login-compact.png --compact --login
-          timeout 30s xvfb-run -a ./dist/codex-mini --ui-smoke dist/ui-setup-compact.png --compact --setup
-          timeout 30s xvfb-run -a ./dist/codex-mini --ui-smoke dist/ui-settings.png --settings
-          timeout 30s xvfb-run -a ./dist/codex-mini --ui-smoke dist/ui-usage.png --usage
+          timeout 30s xvfb-run -a ./dist/moru --ui-smoke dist/ui-dark.png
+          timeout 30s xvfb-run -a ./dist/moru --ui-smoke dist/ui-light-compact.png --light --compact
+          timeout 30s xvfb-run -a ./dist/moru --ui-smoke dist/ui-approval-compact.png --compact --approval
+          timeout 30s xvfb-run -a ./dist/moru --ui-smoke dist/ui-login-compact.png --compact --login
+          timeout 30s xvfb-run -a ./dist/moru --ui-smoke dist/ui-setup-compact.png --compact --setup
+          timeout 30s xvfb-run -a ./dist/moru --ui-smoke dist/ui-settings.png --settings
+          timeout 30s xvfb-run -a ./dist/moru --ui-smoke dist/ui-usage.png --usage
       - name: Render Windows / macOS UI with the software renderer
         if: runner.os != 'Linux'
         shell: bash
         run: |
           python - <<'PYTHON'
           import os, subprocess, pathlib
-          exe = './dist/codex-mini' + ('.exe' if os.name == 'nt' else '')
+          exe = './dist/moru' + ('.exe' if os.name == 'nt' else '')
           for name, flags in [('ui-dark.png', []), ('ui-light-compact.png', ['--light', '--compact']), ('ui-approval-compact.png', ['--compact', '--approval']), ('ui-login-compact.png', ['--compact', '--login']), ('ui-setup-compact.png', ['--compact', '--setup']), ('ui-settings.png', ['--settings']), ('ui-usage.png', ['--usage'])]:
               output = pathlib.Path('dist') / name
               subprocess.run([exe, '--ui-smoke', str(output), *flags], check=True, timeout=30)
@@ -166,9 +170,9 @@ jobs:
         run: ./scripts/package.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: codex-mini-${{ matrix.label }}
+          name: moru-${{ matrix.label }}
           path: |
-            dist/codex-mini-*.zip
-            dist/codex-mini-*.tar.gz
+            dist/moru-*.zip
+            dist/moru-*.tar.gz
           if-no-files-found: error
           retention-days: 14

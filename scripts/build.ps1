@@ -10,7 +10,7 @@ if ($previousEncodedFlags) { $releaseFlags += $previousEncodedFlags.Split([char]
 elseif ($env:RUSTFLAGS) { $releaseFlags += ($env:RUSTFLAGS -split '\s+' | Where-Object { $_ }) }
 $releaseFlags += @('-C', 'target-feature=+crt-static')
 $taskUserProfile = [Environment]::GetFolderPath('UserProfile')
-$remapRoots = @(@($taskUserProfile, '/build/home'), @($PWD.Path, '/build/codex-mini'))
+$remapRoots = @(@($taskUserProfile, '/build/home'), @($PWD.Path, '/build/moru'))
 if ($env:CARGO_HOME) { $remapRoots += ,@($env:CARGO_HOME, '/build/cargo') }
 if ($env:RUSTUP_HOME) { $remapRoots += ,@($env:RUSTUP_HOME, '/build/rustup') }
 foreach ($entry in $remapRoots) {
@@ -29,11 +29,13 @@ try {
 }
 New-Item -ItemType Directory -Force dist | Out-Null
 try {
-    Copy-Item "target/$Target/release/codex-mini.exe" dist/codex-mini.exe -Force -ErrorAction Stop
+    Copy-Item "target/$Target/release/moru.exe" dist/moru.exe -Force -ErrorAction Stop
 } catch [IO.IOException] {
     # Windows permits renaming a running image; leave its process undisturbed.
-    $previousImage = "dist/codex-mini-running-$([Guid]::NewGuid().ToString('N')).exe"
-    Move-Item -LiteralPath (Join-Path $PWD 'dist/codex-mini.exe') -Destination (Join-Path $PWD $previousImage)
-    Copy-Item "target/$Target/release/codex-mini.exe" dist/codex-mini.exe -Force
+    $previousImage = "dist/moru-running-$([Guid]::NewGuid().ToString('N')).exe"
+    Move-Item -LiteralPath (Join-Path $PWD 'dist/moru.exe') -Destination (Join-Path $PWD $previousImage)
+    Copy-Item "target/$Target/release/moru.exe" dist/moru.exe -Force
 }
+python scripts/release-inputs.py --record-build dist/moru.exe
+if ($LASTEXITCODE -ne 0) { throw 'Build manifest generation failed.' }
 if ($Package) { & "$PSScriptRoot/package.ps1" }

@@ -90,7 +90,7 @@ impl Desktop {
             let menu = Menu::new();
             let open = MenuItem::with_id("open", lang.text("열기"), true, None);
             let quit = MenuItem::with_id("quit", lang.text("앱 종료"), true, None);
-            let status = MenuItem::new("Codex Mini", false, None);
+            let status = MenuItem::new("Moru", false, None);
             menu.append_items(&[&status, &PredefinedMenuItem::separator(), &open, &quit])
                 .map_err(|e| e.to_string())?;
             let events = shell.events.clone();
@@ -115,15 +115,11 @@ impl Desktop {
                     events.send(Action::Show);
                 }
             }));
-            let icon = Icon::from_rgba(
-                include_bytes!("../assets/codex-mini-64.rgba").to_vec(),
-                64,
-                64,
-            )
-            .map_err(|e| e.to_string())?;
+            let icon = Icon::from_rgba(include_bytes!("../assets/moru-64.rgba").to_vec(), 64, 64)
+                .map_err(|e| e.to_string())?;
             let builder = TrayIconBuilder::new()
-                .with_id("codex-mini")
-                .with_tooltip("Codex Mini")
+                .with_id("moru")
+                .with_tooltip("Moru")
                 .with_icon(icon)
                 .with_menu(Box::new(menu))
                 .with_menu_on_left_click(cfg!(target_os = "macos"));
@@ -185,7 +181,7 @@ impl Desktop {
             item.set_text(lang.message(status));
         }
         if let Some(tray) = &self.tray {
-            let _ = tray.set_tooltip(Some(format!("Codex Mini · {}", lang.message(status))));
+            let _ = tray.set_tooltip(Some(format!("Moru · {}", lang.message(status))));
         }
     }
 
@@ -237,7 +233,7 @@ fn deliver(notice: &Notice) -> Result<(), String> {
         .call(
             "Notify",
             &(
-                "Codex Mini",
+                "Moru",
                 0u32,
                 "dialog-information",
                 &notice.title,
@@ -366,7 +362,7 @@ mod native_tests {
             _hints: HashMap<String, zbus::zvariant::OwnedValue>,
             _timeout: i32,
         ) -> u32 {
-            assert_eq!(app, "Codex Mini");
+            assert_eq!(app, "Moru");
             let _ = self.0.try_send((title.into(), body.into()));
             1
         }
@@ -375,10 +371,7 @@ mod native_tests {
     #[test]
     #[ignore = "requires a private dbus-run-session; creates no real desktop notifications"]
     fn native_tray_activation_and_notification() {
-        assert_eq!(
-            std::env::var("CODEX_MINI_PRIVATE_BUS_TEST").as_deref(),
-            Ok("1")
-        );
+        assert_eq!(std::env::var("MORU_PRIVATE_BUS_TEST").as_deref(), Ok("1"));
         let (registered, items) = mpsc::sync_channel(8);
         let (delivered, notifications) = mpsc::sync_channel(8);
         let service = zbus::blocking::connection::Builder::session()
@@ -414,9 +407,9 @@ mod native_tests {
         desktop.update(Language::English, "작업 중");
         let (_, _, _, tooltip): ToolTip = proxy.get_property("ToolTip").unwrap();
         assert!(tooltip.contains("Working"), "{tooltip}");
-        desktop.notify("Codex Mini · 작업 완료", "한글 <project> & 작업 완료");
+        desktop.notify("Moru · 작업 완료", "한글 <project> & 작업 완료");
         let (title, body) = notifications.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_eq!(title, "Codex Mini · 작업 완료");
+        assert_eq!(title, "Moru · 작업 완료");
         assert_eq!(body, "한글 &lt;project&gt; &amp; 작업 완료");
         drop(proxy);
         drop(desktop);

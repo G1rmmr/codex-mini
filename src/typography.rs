@@ -13,7 +13,7 @@ pub fn initialize() {
     )));
     fonts.raw().db_mut().set_sans_serif_family("Pretendard");
     // Preserve the user font override and select its actual family name.
-    if let Some(data) = std::env::var_os("CODEX_MINI_FONT")
+    if let Some(data) = std::env::var_os("MORU_FONT")
         .and_then(|p| std::fs::read(p).ok())
         .filter(|d| d.len() <= 32 * 1024 * 1024)
     {

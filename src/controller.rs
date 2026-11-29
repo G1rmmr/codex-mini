@@ -491,7 +491,7 @@ impl MiniApp {
                 self.status = "Codex 연결 중…".into();
                 self.error = None;
                 self.loading = true;
-                self.rpc("initialize",json!({"clientInfo":{"name":"codex_mini","title":"Codex Mini","version":env!("CARGO_PKG_VERSION")}}),Pending::Initialize);
+                self.rpc("initialize",json!({"clientInfo":{"name":"moru","title":"Moru","version":env!("CARGO_PKG_VERSION")}}),Pending::Initialize);
                 self.save();
             }
             Err(e) => {
@@ -1280,12 +1280,12 @@ impl MiniApp {
                         .settings
                         .active()
                         .map(|p| p.name.as_str())
-                        .unwrap_or("Codex Mini");
+                        .unwrap_or("Moru");
                     self.desktop.notify(
                         lang.text(if status == "completed" {
-                            "Codex Mini · 작업 완료"
+                            "Moru · 작업 완료"
                         } else {
-                            "Codex Mini · 작업 실패"
+                            "Moru · 작업 실패"
                         }),
                         &lang.format(
                             if status == "completed" {
@@ -1375,9 +1375,9 @@ impl MiniApp {
             let lang = self.settings.language;
             self.desktop.notify(
                 lang.text(if is_question {
-                    "Codex Mini · 답변 필요"
+                    "Moru · 답변 필요"
                 } else {
-                    "Codex Mini · 확인 필요"
+                    "Moru · 확인 필요"
                 }),
                 lang.text(if is_question {
                     "추가 질문이 도착했습니다. 앱에서 질문을 확인하고 답변하세요."
@@ -1515,8 +1515,13 @@ impl MiniApp {
 
     pub(super) fn drain_backend(&mut self, ctx: &Wake) {
         let mut saturated = true;
+        let started = Instant::now();
         // Even a minimized window drains events, so bounded queues never depend on visibility.
-        for _ in 0..128 {
+        for index in 0..128 {
+            // A stream burst must yield to key presses and Korean preedit updates.
+            if index > 0 && started.elapsed() >= Duration::from_millis(4) {
+                break;
+            }
             let event = self
                 .backend
                 .as_ref()

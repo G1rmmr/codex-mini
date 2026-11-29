@@ -1,18 +1,40 @@
 # Third-party notices
 
-Codex Mini is MIT-licensed. Dependencies retain their own licenses.
+Moru's original code and icon are MIT-licensed. Dependencies, fonts and vendored
+materials retain their own licenses; the root MIT license does not relicense them.
 
-The inventory below is generated from `cargo metadata --locked --all-features` and includes the optional GPU renderer and platform-specific dependencies. The default build uses Iced with tiny-skia software rendering and does not embed a browser.
+The inventory below is generated from `cargo metadata --locked --all-features`
+and includes optional GPU, build, test and platform-specific dependencies.
+The default build uses Iced with tiny-skia software rendering and no browser.
 
 ## Bundled font
 
-Unmodified Pretendard 1.3.9 Regular and Bold are embedded for Korean and English text. Copyright (c) 2021, Kil Hyung-jin, with Reserved Font Name Pretendard. SIL Open Font License 1.1. [Full license](licenses/Pretendard-1.3.9-OFL.txt). [Source](https://github.com/orioncactus/pretendard/tree/5c41199ea0024a9e0b2cb31735265056e5472d76/packages/pretendard/dist/public/static).
+Unmodified Pretendard 1.3.9 Regular and Bold are embedded for Korean and English
+text. Copyright (c) 2021, Kil Hyung-jin, with Reserved Font Name Pretendard.
+SIL Open Font License 1.1. [Full license](licenses/Pretendard-1.3.9-OFL.txt).
+[Source](https://github.com/orioncactus/pretendard/tree/5c41199ea0024a9e0b2cb31735265056e5472d76/packages/pretendard/dist/public/static).
 
-Release archives include `THIRD_PARTY_LICENSES.html`, generated with cargo-about, containing the selected dependency license texts. Consult that file and package sources before redistribution.
+Release archives contain `THIRD_PARTY_LICENSES.html` with the selected dependency
+license texts and a copy of the font license. Keep these with redistributed apps.
+
+## Vendored source
+
+Patched winit 0.30.13 retains its Apache-2.0 license. Patched iced_tiny_skia 0.14.1
+retains its Iced MIT copyright and license. [Patch provenance](vendor/README.md).
+Modified Apache files identify the Moru changes in their headers.
+
+The documentation-only `vendor/winit/docs/res/keyboard_*.svg` images are
+**CC BY-SA 4.0**, not MIT or Apache-2.0. Their creator Tomiĉo and derivative author
+John Nunley, original source, modification notice and license link are preserved
+in [the upstream attribution](vendor/winit/docs/res/ATTRIBUTION.md).
+These images are not embedded in the application or included in binary packages.
 
 ## Optional RTK executable
 
-The installer downloads the unmodified OSS build of [RTK 1.2.0](https://github.com/rtk-ai/rtk/releases/tag/v1.2.0). Apache-2.0. [License](licenses/RTK-1.2.0-APACHE-2.0.txt). RTK is a separate optional process.
+The installer downloads the unmodified OSS build of
+[RTK 1.2.0](https://github.com/rtk-ai/rtk/releases/tag/v1.2.0).
+Apache-2.0. [License](licenses/RTK-1.2.0-APACHE-2.0.txt).
+RTK is a separate optional process and is not bundled in Moru release archives.
 
 ## Resolved packages
 
@@ -22,6 +44,7 @@ The installer downloads the unmodified OSS build of [RTK 1.2.0](https://github.c
 | [ab_glyph_rasterizer](https://github.com/alexheretic/ab-glyph) | 0.1.10 | Apache-2.0 |
 | [adler2](https://github.com/oyvindln/adler2) | 2.0.1 | 0BSD OR MIT OR Apache-2.0 |
 | [ahash](https://github.com/tkaitchuck/ahash) | 0.8.12 | MIT OR Apache-2.0 |
+| [aliasable](https://github.com/avitex/rust-aliasable) | 0.1.3 | MIT |
 | [android-activity](https://github.com/rust-mobile/android-activity) | 0.6.1 | MIT OR Apache-2.0 |
 | [android-properties](https://github.com/miklelappo/android-properties) | 0.2.2 | MIT |
 | [android_system_properties](https://github.com/nical/android_system_properties) | 0.1.6 | MIT OR Apache-2.0 |
@@ -144,6 +167,7 @@ The installer downloads the unmodified OSS build of [RTK 1.2.0](https://github.c
 | [hashbrown](https://github.com/rust-lang/hashbrown) | 0.15.5 | MIT OR Apache-2.0 |
 | [hashbrown](https://github.com/rust-lang/hashbrown) | 0.16.1 | MIT OR Apache-2.0 |
 | [hashbrown](https://github.com/rust-lang/hashbrown) | 0.17.1 | MIT OR Apache-2.0 |
+| [heck](https://github.com/withoutboats/heck) | 0.4.1 | MIT OR Apache-2.0 |
 | [hermit-abi](https://github.com/hermit-os/hermit-rs) | 0.5.3 | MIT OR Apache-2.0 |
 | [hex](https://github.com/KokaKiwi/rust-hex) | 0.4.3 | MIT OR Apache-2.0 |
 | [hexf-parse](https://github.com/lifthrasiir/hexf) | 0.2.1 | CC0-1.0 |
@@ -239,6 +263,8 @@ The installer downloads the unmodified OSS build of [RTK 1.2.0](https://github.c
 | [orbclient](https://gitlab.redox-os.org/redox-os/orbclient) | 0.3.55 | MIT |
 | [ordered-float](https://github.com/reem/rust-ordered-float) | 5.3.0 | MIT |
 | [ordered-stream](https://github.com/danieldg/ordered-stream) | 0.2.0 | MIT OR Apache-2.0 |
+| [ouroboros](https://github.com/someguynamedjosh/ouroboros) | 0.18.5 | MIT OR Apache-2.0 |
+| [ouroboros_macro](https://github.com/someguynamedjosh/ouroboros) | 0.18.5 | MIT OR Apache-2.0 |
 | [owned_ttf_parser](https://github.com/alexheretic/owned-ttf-parser) | 0.25.1 | Apache-2.0 |
 | [parking](https://github.com/smol-rs/parking) | 2.2.1 | Apache-2.0 OR MIT |
 | [parking_lot](https://github.com/Amanieu/parking_lot) | 0.12.5 | MIT OR Apache-2.0 |
@@ -259,6 +285,7 @@ The installer downloads the unmodified OSS build of [RTK 1.2.0](https://github.c
 | [presser](https://github.com/EmbarkStudios/presser) | 0.3.1 | MIT OR Apache-2.0 |
 | [proc-macro-crate](https://github.com/bkchr/proc-macro-crate) | 3.5.0 | MIT OR Apache-2.0 |
 | [proc-macro2](https://github.com/dtolnay/proc-macro2) | 1.0.107 | MIT OR Apache-2.0 |
+| [proc-macro2-diagnostics](https://github.com/SergioBenitez/proc-macro2-diagnostics) | 0.10.1 | MIT/Apache-2.0 |
 | [profiling](https://github.com/aclysma/profiling) | 1.0.18 | MIT OR Apache-2.0 |
 | [pulldown-cmark](https://github.com/raphlinus/pulldown-cmark) | 0.12.2 | MIT |
 | [pulldown-cmark-escape](https://github.com/raphlinus/pulldown-cmark) | 0.11.0 | MIT |
@@ -423,6 +450,7 @@ The installer downloads the unmodified OSS build of [RTK 1.2.0](https://github.c
 | [xkbcommon-dl](https://github.com/rust-windowing/xkbcommon-dl) | 0.4.2 | MIT |
 | [xkeysym](https://github.com/notgull/xkeysym) | 0.2.1 | MIT OR Apache-2.0 OR Zlib |
 | [xml-rs](https://github.com/kornelski/xml-rs) | 0.8.28 | MIT |
+| [yansi](https://github.com/SergioBenitez/yansi) | 1.0.1 | MIT OR Apache-2.0 |
 | [yazi](https://github.com/dfrg/yazi) | 0.2.2 | Apache-2.0 OR MIT |
 | [zbus](https://github.com/z-galaxy/zbus/) | 5.19.0 | MIT |
 | [zbus_macros](https://github.com/z-galaxy/zbus/) | 5.19.0 | MIT |

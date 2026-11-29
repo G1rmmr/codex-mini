@@ -336,10 +336,7 @@ fn followup_questions_notify_even_with_pending_requests_and_auto_accept() {
             app.server_request(json!({"id":id,"method":"item/tool/requestUserInput","params":{"questions":[{"id":"q","question":"Private question"}]}}));
         }
         assert_eq!(app.desktop.sent.len(), 2);
-        assert_eq!(
-            app.desktop.sent[0].0,
-            language.text("Codex Mini · 답변 필요")
-        );
+        assert_eq!(app.desktop.sent[0].0, language.text("Moru · 답변 필요"));
         assert!(!app.desktop.sent[0].1.contains("Private question"));
         assert_eq!(app.approvals.len(), 3);
         app.settings.notifications = false;
@@ -431,7 +428,7 @@ fn live_worker() -> MiniApp {
     app.settings.projects[0].cwd = crate::transport::test_cwd().into();
     app.settings.cwd = crate::transport::test_cwd().into();
     let mut command = crate::transport::mock_command();
-    command.env("CODEX_MINI_MOCK_THREAD", "worker-a");
+    command.env("MORU_MOCK_THREAD", "worker-a");
     app.backend = Some(Backend::start_command(command, || {}).unwrap());
     app.ready = true;
     app.prompt = "hold".into();
