@@ -81,7 +81,7 @@ jobs:
           python-version: '3.13'
       - name: Linux build dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libx11-dev libxi-dev libxrandr-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libegl1-mesa-dev libgl1-mesa-dev dbus-daemon xvfb
+        run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libx11-dev libxi-dev libxrandr-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libegl1-mesa-dev libgl1-mesa-dev dbus-daemon xvfb fcitx5 fcitx5-hangul xdotool
       - name: Install Rust and check host
         shell: bash
         run: |
@@ -100,6 +100,11 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test
         run: cargo test --locked
+      - name: Native XIM input regression
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --locked --example ime-probe
+          python3 scripts/test-ime.py --binary target/${{ matrix.target }}/debug/examples/ime-probe
       - name: Check optional GPU renderer
         run: cargo check --locked --features gpu
       - name: Linux tray and notification integration

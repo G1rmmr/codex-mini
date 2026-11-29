@@ -101,3 +101,15 @@ GitHub Support must handle retained sensitive data separately.
 regressions. `cargo test --locked xim_spot_regression` checks the deferred XIM
 request queue. The native IME regression runs only on an isolated X11 display;
 it must not type into the user's live desktop session.
+
+For the native XIM regression on Linux, install Xvfb, fcitx5-hangul and xdotool,
+then run:
+
+```sh
+cargo build --locked --example ime-probe
+python scripts/test-ime.py
+```
+
+The test creates its own X server, DBus session and Fcitx profile, compares
+Korean/English input at four typing speeds, and terminates only its own processes.
+It does not connect to Codex or use the desktop's clipboard or input method.

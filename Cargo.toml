@@ -31,6 +31,7 @@ gpu = ["iced/wgpu"]
 wayland = []
 
 [dev-dependencies]
+winit = { version = "=0.30.13", default-features = false, features = ["x11", "rwh_06"] }
 iced_tiny_skia = { version = "=0.14.1", default-features = false }
 tiny-skia = { version = "=0.11.4", default-features = false, features = ["std", "simd"] }
 

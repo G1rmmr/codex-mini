@@ -264,6 +264,7 @@ pub fn run(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let wake = Wake::default();
     let activation = crate::instance::Activation::default();
+    #[cfg(target_os = "linux")]
     let _instance = if smoke_output.is_none() && benchmark_output.is_none() {
         match crate::instance::acquire(activation.clone(), wake.clone())
             .map_err(std::io::Error::other)?
