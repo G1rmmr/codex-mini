@@ -53,6 +53,8 @@ PLIST
     # Ad-hoc signing satisfies the local arm64 loader. This is not notarization.
     codesign --force --sign - "$package/Codex Mini.app"
     codesign --verify --deep --strict "$package/Codex Mini.app"
+    # Signing changes the Mach-O bytes. Describe the executable we distribute.
+    python3 scripts/release-inputs.py --record-build "$bundle/MacOS/codex-mini" --build-info "$package/BUILD_INFO.json"
     ditto -c -k --keepParent "$package" "dist/$name.zip"
 else
     cp dist/codex-mini "$package/"

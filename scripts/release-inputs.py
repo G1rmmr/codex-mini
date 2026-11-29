@@ -34,14 +34,14 @@ def license_inputs():
     return {name: digest(ROOT / name) for name in sorted(names)}
 
 
-def record_build(binary):
+def record_build(binary, output=None):
     data = {
         'name': 'codex-mini',
         'version': tomllib.loads((ROOT / 'Cargo.toml').read_text())['package']['version'],
         'binary_sha256': digest(binary),
         'source_sha256': source_digest(),
     }
-    (DIST / 'BUILD_INFO.json').write_text(json.dumps(data, indent=2) + '\n')
+    (output or DIST / 'BUILD_INFO.json').write_text(json.dumps(data, indent=2) + '\n')
 
 
 def record_licenses():
@@ -74,10 +74,11 @@ def main():
     group.add_argument('--record-build', type=Path)
     group.add_argument('--record-licenses', action='store_true')
     group.add_argument('--check', type=Path)
+    parser.add_argument('--build-info', type=Path, help='destination for --record-build')
     args = parser.parse_args()
     DIST.mkdir(exist_ok=True)
     if args.record_build:
-        record_build(args.record_build)
+        record_build(args.record_build, args.build_info)
     elif args.record_licenses:
         record_licenses()
     else:

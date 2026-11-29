@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Offline publication gate. Report locations/categories, never matched values."""
 import argparse
+import hashlib
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -102,10 +104,26 @@ def inspect_archive(path):
             issues.extend(inspect_binary_data(f"{path.name}/{name}", data))
         elif SECRET.search(data):
             issues.append(f"{path.name}/{name}: credential/private-key format")
-    required = {"LICENSE", "README.md", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_LICENSES.html", "licenses/Pretendard-1.3.9-OFL.txt", "BUILD_INFO.json"}
+    required = {"LICENSE", "README.md", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_LICENSES.html", "licenses/Pretendard-1.3.9-OFL.txt", "BUILD_INFO.json", "LICENSES_INFO.json"}
     for name in required:
         if not any(n.endswith("/" + name) for n in entries):
             issues.append(f"{path.name}: missing {name}")
+    binaries = [data for name, data in entries.items() if Path(name).name in {"codex-mini", "codex-mini.exe"}]
+    for manifest, field, payloads in [
+        ("BUILD_INFO.json", "binary_sha256", binaries),
+        ("LICENSES_INFO.json", "html_sha256", [data for name, data in entries.items() if name.endswith("/THIRD_PARTY_LICENSES.html")]),
+    ]:
+        records = [data for name, data in entries.items() if name.endswith("/" + manifest)]
+        if len(records) != 1 or len(payloads) != 1:
+            issues.append(f"{path.name}: expected one {manifest} and its payload")
+            continue
+        try:
+            expected = json.loads(records[0])[field]
+        except (ValueError, KeyError, TypeError):
+            issues.append(f"{path.name}: invalid {manifest}")
+            continue
+        if expected != hashlib.sha256(payloads[0]).hexdigest():
+            issues.append(f"{path.name}: {manifest} payload hash mismatch")
     return issues
 
 
