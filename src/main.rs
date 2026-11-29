@@ -6,6 +6,8 @@ mod efficiency;
 mod global;
 mod i18n;
 mod icons;
+mod instance;
+mod message_card;
 mod platform;
 mod preferences;
 mod recommendation;
@@ -37,7 +39,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if std::env::args().any(|a| a == "--light") {
             settings.theme = preferences::Theme::Light;
         }
-        return ui::run(settings, "unused".into(), Some(output.into()), None).map_err(Into::into);
+        if std::env::args().any(|a| a == "--zoom-150") {
+            settings.zoom_percent = 150;
+        }
+        return ui::run(settings, "unused".into(), Some(output.into()), None);
     }
     let mut settings = state::Settings::load();
     let mut binary = std::env::var("CODEX_MINI_CODEX").unwrap_or_else(|_| {
@@ -131,3 +136,8 @@ fn diagnostic(binary: &str, cwd: &str) -> Result<(), Box<dyn std::error::Error>>
     }
     Err("Codex handshake timed out".into())
 }
+
+// Exercise the same queue compiled into the patched X11 backend.
+#[cfg(test)]
+#[path = "../vendor/winit/src/platform_impl/linux/x11/ime/spot.rs"]
+mod xim_spot_regression;

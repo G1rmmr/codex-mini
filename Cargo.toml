@@ -1,13 +1,13 @@
 [package]
 name = "codex-mini"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 description = "A small, event-driven native GUI for the installed Codex CLI"
 license = "MIT"
 rust-version = "1.92"
 
 [dependencies]
-iced = { version = "=0.14.0", default-features = false, features = ["tiny-skia", "tokio", "markdown", "canvas", "advanced", "advanced-shaping", "x11", "wayland"] }
+iced = { version = "=0.14.0", default-features = false, features = ["tiny-skia", "tokio", "markdown", "canvas", "advanced", "advanced-shaping", "x11", "wayland", "lazy"] }
 tokio = { version = "1", features = ["time"] }
 sysinfo = { version = "=0.37.2", default-features = false, features = ["system"] }
 open = "5"
@@ -29,6 +29,17 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Secu
 [features]
 gpu = ["iced/wgpu"]
 wayland = []
+
+[dev-dependencies]
+winit = { version = "=0.30.13", default-features = false, features = ["x11", "rwh_06"] }
+iced_tiny_skia = { version = "=0.14.1", default-features = false }
+tiny-skia = { version = "=0.11.4", default-features = false, features = ["std", "simd"] }
+
+[patch.crates-io]
+# Preserve the XIM composition session across Hangul syllable commits.
+winit = { path = "vendor/winit" }
+# Keep incremental scroll damage in the same coordinates as the rendered text.
+iced_tiny_skia = { path = "vendor/iced_tiny_skia" }
 
 [profile.release]
 opt-level = "s"

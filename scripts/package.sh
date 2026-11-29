@@ -11,6 +11,7 @@ if [ "$platform" = macos ] && [ "$arch" != aarch64 ]; then
     printf '%s\n' 'macOS packages require Apple Silicon.' >&2
     exit 1
 fi
+python3 scripts/release-inputs.py --check dist/codex-mini
 name="codex-mini-$version-$platform-$arch"
 staging=$(mktemp -d)
 trap 'rm -rf "$staging"' EXIT HUP INT TERM
@@ -18,7 +19,7 @@ package="$staging/$name"
 mkdir -p "$package" dist
 # The notice file is generated for this target by cargo-about. Fail if absent.
 cp dist/THIRD_PARTY_LICENSES.html "$package/"
-cp LICENSE README.md THIRD_PARTY_NOTICES.md "$package/"
+cp dist/BUILD_INFO.json dist/LICENSES_INFO.json LICENSE README.md THIRD_PARTY_NOTICES.md "$package/"
 cp -R licenses docs "$package/"
 mkdir -p "$package/scripts"
 cp scripts/install-rtk.sh "$package/scripts/"
@@ -57,3 +58,5 @@ else
     cp dist/codex-mini "$package/"
     tar -czf "dist/$name.tar.gz" -C "$staging" "$name"
 fi
+
+python3 scripts/check-publication.py --archive "dist/$name.$([ "$platform" = macos ] && printf zip || printf tar.gz)"

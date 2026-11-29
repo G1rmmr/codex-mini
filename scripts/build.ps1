@@ -36,4 +36,6 @@ try {
     Move-Item -LiteralPath (Join-Path $PWD 'dist/codex-mini.exe') -Destination (Join-Path $PWD $previousImage)
     Copy-Item "target/$Target/release/codex-mini.exe" dist/codex-mini.exe -Force
 }
+python scripts/release-inputs.py --record-build dist/codex-mini.exe
+if ($LASTEXITCODE -ne 0) { throw 'Build manifest generation failed.' }
 if ($Package) { & "$PSScriptRoot/package.ps1" }

@@ -29,10 +29,12 @@ pub struct Message {
 pub struct Transcript {
     pub messages: VecDeque<Message>,
     pub trimmed: bool,
+    pub revision: u64,
 }
 
 impl Transcript {
     pub fn put(&mut self, id: &str, title: &str, body: &str, tool: bool, append: bool) {
+        self.revision = self.revision.wrapping_add(1);
         if let Some(message) = self.messages.iter_mut().find(|m| m.id == id) {
             if append {
                 if message.body.len() < MAX_BODY {
@@ -176,6 +178,9 @@ pub struct Project {
 pub struct Settings {
     pub language: crate::i18n::Language,
     pub theme: crate::preferences::Theme,
+    pub zoom_percent: u16,
+    pub sidebar_visible: bool,
+    pub sidebar_width: u16,
     pub notifications: bool,
     pub max_concurrent_tasks: usize,
     pub cwd: String,
@@ -193,6 +198,9 @@ impl Default for Settings {
         Self {
             language: Default::default(),
             theme: Default::default(),
+            zoom_percent: 100,
+            sidebar_visible: true,
+            sidebar_width: 244,
             notifications: true,
             max_concurrent_tasks: 1,
             cwd: std::env::current_dir()
@@ -284,11 +292,14 @@ impl Settings {
         crate::platform::settings_dir().map(|p| p.join("settings.json"))
     }
     pub fn load() -> Self {
-        Self::path()
+        let mut settings: Self = Self::path()
             .and_then(|p| std::fs::read(p).ok())
             .filter(|b| b.len() < 4 * 1024 * 1024)
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        settings.zoom_percent = settings.zoom_percent.clamp(75, 200);
+        settings.sidebar_width = settings.sidebar_width.clamp(200, 340);
+        settings
     }
     #[cfg(not(test))]
     pub fn save(&self) -> Result<(), String> {

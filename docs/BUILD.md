@@ -19,15 +19,15 @@ Download archives from the run's Artifacts section. Artifacts expire after 14 da
 Update `Cargo.toml` and `Cargo.lock`. Commit to `main`. Push a matching tag:
 
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+git tag v1.0.0
+git push origin v1.0.0
 ```
 
 A tag must match the package version and point to a commit on `main`. The workflow repeats the checks, builds all three archives, then publishes a GitHub Release with `SHA256SUMS`. Only the publishing job has write permission. Existing releases are not overwritten.
 
 Windows builds statically link the MSVC runtime. No separate Visual C++ runtime installation is required. Windows builds are unsigned. macOS bundles are ad-hoc signed, not Developer ID signed or notarized. OS security prompts may appear. Distribution signing needs the maintainer's certificates; none are stored in this repository.
 
-Release scripts remap compiler-generated source/home paths to generic build paths. The publication gate checks source, commit identities and release binaries without printing matched sensitive values:
+Release scripts remap compiler-generated source/home paths to generic build paths. The publication gate checks source, HEAD's commit identities and historical blobs, and release binaries without printing matched sensitive values:
 
 ```sh
 python scripts/check-publication.py --history --binary ./dist/codex-mini
@@ -39,7 +39,7 @@ Use `codex-mini.exe` on Windows. Commit with a public handle and GitHub noreply 
 For local packaging, install `cargo-about` 0.9.3, then generate notices before packaging:
 
 ```sh
-cargo about generate --locked --fail about.hbs -o dist/THIRD_PARTY_LICENSES.html
+python scripts/generate-licenses.py --cargo-about cargo-about
 ./scripts/package.sh
 ```
 
@@ -79,3 +79,37 @@ On Windows use `./dist/codex-mini.exe`. Optionally pass `--desktop-pid PID` to o
 The JSON includes raw samples, working set, Windows private committed memory, CPU (100% = one logical core) and warm startup through metadata readiness. CLI runs in `app-server` mode; terminal rendering is excluded. Mini uses an empty connected chat with normal tray/journal services. An existing desktop session is a contextual observation, not an equivalent fresh idle trial. Streaming speed, inference quality, GPU memory and low-end Linux behavior need separate measurements.
 
 For performance comparison, run a release build with the same conversation and font on the actual low-spec Linux PC. Measure GUI and backend RSS/CPU separately in Resources, then close the panel before measuring idle cost externally. Windows measurements do not establish Linux performance.
+
+## Release input verification
+
+Run `python scripts/generate-licenses.py --inventory-only` after changing Cargo
+resolution and commit the exact resulting inventory. CI checks it before generating
+license texts with cargo-about 0.9.3. `LICENSES_INFO.json` binds those texts to the
+Cargo files, license configuration, font notices and dependency attributions.
+
+Build scripts write `BUILD_INFO.json` with the package version, binary hash and
+source hash, without personal paths. Packaging refuses stale builds or license
+texts and checks the final ZIP/tarball for private paths and credentials.
+Rebuild after changing source, documentation or other published inputs.
+
+`python scripts/check-publication.py --history --all-refs` additionally audits
+old local branches and tags. Never publish private backup bundles. Removing a
+public branch, tag or release cannot revoke copies or GitHub's retained PR refs;
+GitHub Support must handle retained sensitive data separately.
+
+`python -m unittest discover -s tests -p test_publication.py` checks privacy gate
+regressions. `cargo test --locked xim_spot_regression` checks the deferred XIM
+request queue. The native IME regression runs only on an isolated X11 display;
+it must not type into the user's live desktop session.
+
+For the native XIM regression on Linux, install Xvfb, fcitx5-hangul and xdotool,
+then run:
+
+```sh
+cargo build --locked --example ime-probe
+python scripts/test-ime.py
+```
+
+The test creates its own X server, DBus session and Fcitx profile, compares
+Korean/English input at four typing speeds, and terminates only its own processes.
+It does not connect to Codex or use the desktop's clipboard or input method.

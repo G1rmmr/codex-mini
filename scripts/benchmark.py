@@ -88,7 +88,7 @@ def cli_start(binary, cwd):
 
     try:
         send({"id": 1, "method": "initialize", "params": {
-            "clientInfo": {"name": "codex_mini", "title": "Codex Mini", "version": "0.1.0"}}})
+            "clientInfo": {"name": "codex_mini", "title": "Codex Mini", "version": "1.0.0"}}})
         response(1)
         send({"method": "initialized", "params": {}})
         send({"id": 2, "method": "account/read", "params": {"refreshToken": False}})

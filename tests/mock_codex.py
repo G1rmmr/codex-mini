@@ -22,7 +22,7 @@ for line in sys.stdin:
     request_id = message.get("id")
     params = message.get("params", {})
     if method == "initialize":
-        assert params["clientInfo"]["name"] == "codex_mini"
+        assert params["clientInfo"]["name"] == "codex-mini"
         send({"id": request_id, "result": {"userAgent": "mock"}})
     elif method == "account/read":
         send({"id": request_id, "result": {"account": {"type": "chatgpt", "planType": "test"} if signed_in else None, "requiresOpenaiAuth": True}})

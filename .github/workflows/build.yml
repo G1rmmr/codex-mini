@@ -20,7 +20,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Check source and commit privacy
-        run: python3 scripts/check-publication.py --history
+        run: |
+          python3 -m unittest discover -s tests -p test_publication.py
+          python3 scripts/check-publication.py --history
 
   licenses:
     runs-on: ubuntu-24.04
@@ -39,11 +41,13 @@ jobs:
           echo '3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4  /tmp/about.tar.gz' | sha256sum -c -
           tar -xzf /tmp/about.tar.gz -C /tmp
           mkdir -p dist
-          "/tmp/$asset/cargo-about" generate --locked --all-features --fail about.hbs -o dist/THIRD_PARTY_LICENSES.html
+          python3 scripts/generate-licenses.py --check-inventory --cargo-about "/tmp/$asset/cargo-about"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dependency-licenses
-          path: dist/THIRD_PARTY_LICENSES.html
+          path: |
+            dist/THIRD_PARTY_LICENSES.html
+            dist/LICENSES_INFO.json
           if-no-files-found: error
           retention-days: 14
 
@@ -77,7 +81,7 @@ jobs:
           python-version: '3.13'
       - name: Linux build dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libx11-dev libxi-dev libxrandr-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libegl1-mesa-dev libgl1-mesa-dev dbus-daemon xvfb
+        run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libx11-dev libxi-dev libxrandr-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libegl1-mesa-dev libgl1-mesa-dev dbus-daemon xvfb fcitx5 fcitx5-hangul xdotool
       - name: Install Rust and check host
         shell: bash
         run: |
@@ -96,6 +100,11 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test
         run: cargo test --locked
+      - name: Native XIM input regression
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --locked --example ime-probe
+          python3 scripts/test-ime.py --binary target/${{ matrix.target }}/debug/examples/ime-probe
       - name: Check optional GPU renderer
         run: cargo check --locked --features gpu
       - name: Linux tray and notification integration

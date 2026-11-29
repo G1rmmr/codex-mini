@@ -1515,8 +1515,13 @@ impl MiniApp {
 
     pub(super) fn drain_backend(&mut self, ctx: &Wake) {
         let mut saturated = true;
+        let started = Instant::now();
         // Even a minimized window drains events, so bounded queues never depend on visibility.
-        for _ in 0..128 {
+        for index in 0..128 {
+            // A stream burst must yield to key presses and Korean preedit updates.
+            if index > 0 && started.elapsed() >= Duration::from_millis(4) {
+                break;
+            }
             let event = self
                 .backend
                 .as_ref()

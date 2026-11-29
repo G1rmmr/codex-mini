@@ -15,6 +15,7 @@
 **/.rtk/
 **/codex-mini/settings.json
 **/codex-mini/usage/
+*.bundle
 auth.json
 bench-profile-*/
 benchmark*.json

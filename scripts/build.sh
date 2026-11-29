@@ -26,3 +26,5 @@ cargo build --release --locked --target "$target" "$@"
 mkdir -p dist
 install -m 755 "target/$target/release/codex-mini" dist/codex-mini.new
 mv dist/codex-mini.new dist/codex-mini
+
+python3 scripts/release-inputs.py --record-build dist/codex-mini

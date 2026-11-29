@@ -1,10 +1,14 @@
 # codex-mini
 
-A small window for Codex.
+A lightweight desktop workspace for Codex, designed first for Linux.
 Rust. Iced. Linux, Windows, macOS Apple Silicon.
 
 Projects, chat history, streaming replies, approvals. English / Korean UI.
 Uses your installed Codex CLI and its existing login.
+
+Codex Mini is an independent, unofficial client, not affiliated with or endorsed by
+OpenAI. OpenAI and Codex names identify the external service, not Codex Mini's publisher.
+Settings and usage records continue to use the existing `codex-mini` settings folder.
 
 ## Release archives
 
@@ -26,6 +30,27 @@ codex login
 
 Pick a project to connect automatically. You can optionally add instructions in Project Edit. `연결` (Connect) also starts or retries a connection. Select a model from the chat header, then type.
 `Enter` sends. `Shift+Enter` adds a line. `Esc` closes settings.
+`Ctrl`/`Cmd` + `+` (or `=`), `-`, and `0` enlarge, shrink, and reset the entire interface.
+Settings and the chat header's `···` menu also offer zoom controls (75–200%). Zoom is saved across restarts and combines with the display's DPI scaling.
+
+The normal window starts centered at 900 × 600, limited to 80% of the monitor.
+The minimum is 560 × 440, reduced further when needed to fit a small screen.
+These OS logical dimensions stay the same when UI zoom changes. Drag the native
+title bar to move the window and its edges to resize it. Projects and
+recent chats stay on the left when there is room. Drag the divider to resize the
+navigation area (200–340 logical pixels). Its width and visibility are remembered.
+Below 900 logical pixels, navigation opens as an overlay. Escape or clicking its
+backdrop closes it. Narrowing or zooming does not overwrite the desktop preference.
+The toolbar names the current project and chat. The status bar shows the working
+folder, connection and running tasks; it is omitted in short zoomed windows.
+The composer stays at the bottom even in a new chat.
+
+| Shortcut (`Cmd` on macOS) | Action |
+| --- | --- |
+| `Ctrl+N` | New chat |
+| `Ctrl+B` | Toggle navigation |
+| `Ctrl+L` | Return to chat and focus the composer |
+| `Ctrl+,` | Settings |
 
 Open Settings to choose English or 한국어 and Light or Dark. Changes apply immediately and persist across restarts. The default is Korean / Dark. Chats, project names and Codex replies keep their original text.
 
@@ -38,7 +63,7 @@ Pretendard Regular and Bold are embedded for consistent Korean and English text 
 - Switching projects connects the selected project automatically. Inactive idle connections close, including completed background chats in the same project; running tasks and pending approvals keep their connections until finished. Returning to a suspended chat reconnects and restores its history, model, effort and draft. Auto-accept resets when a connection closes.
 - You can add projects during work. They are saved without switching away from the active task; select them whenever needed. Editing the active project waits until its task finishes, then saving reconnects automatically.
 - Model selection lives in new chats, outside Settings. The account's model catalog supplies the choices.
-- Open the sliders button in the composer to change effort or auto-accept. Effort applies to the next message; an in-flight response keeps its original effort. Model and effort are remembered per chat.
+- The composer has a visible **Auto-accept off/on** button. Open its sliders button to change effort or use the same auto-accept toggle. Effort applies to the next message; an in-flight response keeps its original effort. Model and effort are remembered per chat.
 - The effort control's tooltip includes a local suggestion based on project instructions and the available catalog. It does not call a model or guarantee the best choice.
 - Open the `···` button next to a recent chat to move it to another project, delete it, or copy its ID. **Compact**, **Usage** and **Resources** are in the chat header's `···` menu.
 - Moving preserves history. On resume, future work uses the destination project's folder and instructions; existing files are not moved.
@@ -58,11 +83,14 @@ Pretendard Regular and Bold are embedded for consistent Korean and English text 
 - **Usage** in the chat header shows account quota windows, reset countdowns, current context and the current/latest turn's input, cached input, output and reasoning tokens. Values update when the CLI sends usage/limit events; token counts are not estimated from streamed text. **Refresh** requests account limits without a model call. **View history** includes running background chats and completed records; JSON export includes the observed live records without duplicates. Unsupported/missing limits remain unknown rather than showing a made-up allowance.
 - **Resources** separates the GUI, its Codex backends and child tools. CPU/RSS are sampled by a worker only while this panel is visible, every two seconds. The first CPU sample is a baseline; per-process CPU can exceed 100% when multiple cores are used. The panel also shows recent transport/desktop diagnostics.
 - Protocol wake-ups are bounded and coalesced to roughly 30 updates/second. Input events remain immediate. The async executor uses one worker. Idle chat has no application polling timer. Usage clocks run only while their view is visible; there is no recurring quota network poll. A visible focused editor can still redraw its caret; hidden windows skip Markdown parsing and UI layout.
+- Composer typing, Korean IME preedit, caret movement and scrolling do not rescan Markdown or request automatic history scrolling. Unchanged message widgets are retained until their content, expansion, theme or zoom changes; the renderer still handles window resizing. Backend event draining yields after four milliseconds per conversation so stream bursts leave time for input.
+- Korean composing syllables are displayed underlined before commit. A small patch to the bundled winit 0.30.13 keeps the X11 composition session alive across syllable commits, so subsequent Fcitx Hangul preedit updates are delivered immediately.
 - The default release contains the software renderer. Build with `--features gpu` on Linux/macOS or `-Gpu` in PowerShell to include wgpu. The optional GPU build can use `ICED_BACKEND=tiny-skia` for software rendering. Compare both renderers on your actual Linux machine; neither is universally faster.
 
 ## Background work and notifications
 
 Closing the window keeps Codex and the current chat running. Use the tray menu's **Open** to return to the same conversation, including streamed replies and your draft. **Hide** in the header's `···` menu does the same without closing the window manually.
+On Linux, launching Mini a second time activates the existing window, including a hidden or minimized one. Ownership is atomic on the desktop session's D-Bus and is released when the app exits. Diagnostics and isolated UI previews do not activate the normal app. Other platforms retain their previous launch behavior.
 
 - Windows: the notification-area tray icon; left-click to reopen, right-click for the menu. Task notifications use the native tray notification API.
 - macOS: the menu-bar status icon and its Open / Quit menu. Notifications use the system AppleScript notification service; allow notifications for the script notification sender in macOS settings if needed.
@@ -118,6 +146,8 @@ The separate global settings editor changes shared files and keeps backups.
 ```sh
 cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
+# Headless software-rendered layout review, including Korean and 150% zoom:
+cargo test --locked render_desktop_review -- --ignored --nocapture
 # Optional rendered review (requires a graphical session):
 ./dist/codex-mini --ui-smoke dist/ui-dark.png
 ./run.sh --diagnose

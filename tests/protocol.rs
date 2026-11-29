@@ -24,7 +24,7 @@ fn real_child_transport_handshakes_streams_and_reaps() {
     let backend = transport::Backend::start_command(command, || {}).unwrap();
     let pid = backend.pid();
     backend
-        .send(json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex_mini"}}}))
+        .send(json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex-mini"}}}))
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut text = String::new();
