@@ -1,6 +1,4 @@
-#[path = "../src/transport.rs"]
-mod transport;
-
+use super::*;
 use serde_json::json;
 use std::time::{Duration, Instant};
 
@@ -21,7 +19,7 @@ fn real_child_transport_handshakes_streams_and_reaps() {
         ))
         .env("PYTHONIOENCODING", "utf-8")
         .current_dir(std::env::temp_dir());
-    let backend = transport::Backend::start_command(command, || {}).unwrap();
+    let backend = Backend::start_command(command, || {}).unwrap();
     let pid = backend.pid();
     backend
         .send(json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex_mini"}}}))
@@ -35,7 +33,7 @@ fn real_child_transport_handshakes_streams_and_reaps() {
             .recv_timeout(Duration::from_secs(2))
             .unwrap()
         {
-            transport::Event::Message(v) => {
+            Event::Message(v) => {
                 if v["id"] == 1 {
                     backend
                         .send(json!({"method":"initialized","params":{}}))
@@ -52,8 +50,8 @@ fn real_child_transport_handshakes_streams_and_reaps() {
                     break;
                 }
             }
-            transport::Event::Closed(reason) => panic!("{reason}"),
-            transport::Event::Diagnostic(line) => eprintln!("{line}"),
+            Event::Closed(reason) => panic!("{reason}"),
+            Event::Diagnostic(line) => eprintln!("{line}"),
         }
     }
     assert!(completed);
@@ -83,11 +81,20 @@ fn real_child_transport_handshakes_streams_and_reaps() {
 fn missing_backend_returns_an_error() {
     let missing = std::env::temp_dir().join("codex-mini-nonexistent-backend-6fe9c8");
     assert!(
-        transport::Backend::start(
+        Backend::start(
             &missing.to_string_lossy(),
             &std::env::temp_dir().to_string_lossy(),
             || {}
         )
         .is_err()
     );
+}
+
+#[test]
+fn bounded_reader_handles_korean_eof_and_oversized_messages() {
+    let mut input = io::Cursor::new("안녕\n{\"id\":1}");
+    assert_eq!(read_line(&mut input, 20).unwrap().unwrap(), "안녕\n");
+    assert_eq!(read_line(&mut input, 20).unwrap().unwrap(), "{\"id\":1}");
+    assert!(read_line(&mut input, 20).unwrap().is_none());
+    assert!(read_line(&mut io::Cursor::new("12345\n"), 4).is_err());
 }

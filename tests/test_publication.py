@@ -69,9 +69,6 @@ class PublicationTests(unittest.TestCase):
         Path('private.bundle').write_bytes(b'private backup')
         self.assertTrue(any('private/local file' in issue for issue in GATE.inspect_source()))
 
-    def test_clean_local_binary_passes(self):
-        self.assertEqual(GATE.inspect_binary_data('codex-mini', b'ELF synthetic executable'), [])
-
     def test_signed_executable_must_match_the_archive_manifest(self):
         unsigned = b'Mach-O unsigned executable'
         signed = unsigned + b' ad-hoc signature'

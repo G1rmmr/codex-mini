@@ -45,13 +45,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return ui::run(settings, "unused".into(), Some(output.into()), None);
     }
     let mut settings = state::Settings::load();
-    let mut binary = std::env::var("CODEX_MINI_CODEX").unwrap_or_else(|_| {
-        if settings.codex_binary.is_empty() {
-            platform::codex_binary()
-        } else {
-            settings.codex_binary.clone()
-        }
-    });
+    let mut binary = std::env::var("CODEX_MINI_CODEX")
+        .unwrap_or_else(|_| platform::configured_binary(&settings.codex_binary));
     let mut diagnose = false;
     let mut benchmark = None;
     let mut args = std::env::args().skip(1);

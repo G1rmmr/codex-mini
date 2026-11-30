@@ -268,14 +268,5 @@ fn read_line(reader: &mut impl BufRead, limit: usize) -> io::Result<Option<Strin
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn bounded_reader_handles_korean_eof_and_oversized_messages() {
-        let mut input = io::Cursor::new("안녕\n{\"id\":1}");
-        assert_eq!(read_line(&mut input, 20).unwrap().unwrap(), "안녕\n");
-        assert_eq!(read_line(&mut input, 20).unwrap().unwrap(), "{\"id\":1}");
-        assert!(read_line(&mut input, 20).unwrap().is_none());
-        assert!(read_line(&mut io::Cursor::new("12345\n"), 4).is_err());
-    }
-}
+#[path = "transport_tests.rs"]
+mod tests;

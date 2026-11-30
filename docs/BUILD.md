@@ -114,3 +114,10 @@ python scripts/test-ime.py
 The test creates its own X server, DBus session and Fcitx profile, compares
 Korean/English input at four typing speeds, and terminates only its own processes.
 It does not connect to Codex or use the desktop's clipboard or input method.
+
+
+Native packaging produces both portable archives and installers. On Windows,
+install Inno Setup 6 and run `scripts/package.ps1` after building and generating
+licenses. On Linux, `scripts/package.sh` uses dpkg-dev for the DEB. On macOS,
+the same script creates and verifies a DMG containing the ad-hoc signed app.
+The tag workflow publishes six artifacts and their SHA-256 checksums.

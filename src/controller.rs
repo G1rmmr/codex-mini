@@ -452,8 +452,14 @@ impl MiniApp {
     }
 
     pub(super) fn connect(&mut self, ctx: &Wake) {
-        if self.backend.is_some() {
+        if self.backend.is_some() || self.settings.projects.is_empty() {
             return;
+        }
+        #[cfg(windows)]
+        if crate::platform::is_store_cli(&self.binary)
+            && !std::path::Path::new(&self.binary).is_file()
+        {
+            self.binary = crate::platform::configured_binary(&self.binary);
         }
         let path = match std::fs::canonicalize(&self.settings.cwd) {
             Ok(p) if p.is_dir() => p,
@@ -756,6 +762,39 @@ impl MiniApp {
         {
             params["developerInstructions"] = project.instructions.clone().into();
         }
+    }
+
+    pub(super) fn remove_project(&mut self, id: u64) -> bool {
+        if self.settings.active_project != Some(id)
+            || self.busy
+            || self.loading
+            || self.compacting
+            || self.queued_job.is_some()
+            || !self.approvals.is_empty()
+            || self.sessions.iter().any(|s| {
+                s.project_id == Some(id)
+                    && (s.busy
+                        || s.loading
+                        || s.compacting
+                        || s.queued_job.is_some()
+                        || !s.approvals.is_empty())
+            })
+        {
+            return false;
+        }
+        self.disconnect();
+        self.new_chat();
+        self.prompt.clear();
+        self.sessions.retain(|s| s.project_id != Some(id));
+        self.drafts.remove(&id);
+        self.settings.projects.retain(|p| p.id != id);
+        self.settings.recent.retain(|r| r.project_id != Some(id));
+        self.settings.active_project = None;
+        if let Some(next) = self.settings.projects.first() {
+            self.switch_project(next.id);
+        }
+        self.save();
+        true
     }
 
     pub(super) fn switch_project(&mut self, id: u64) {

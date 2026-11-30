@@ -1,3 +1,4 @@
+// Modified for Codex Mini: restore the hidden workspace on macOS reopen events.
 use std::cell::{Cell, RefCell};
 use std::mem;
 use std::rc::Weak;
@@ -64,6 +65,23 @@ declare_class!(
         #[method(applicationDidFinishLaunching:)]
         fn app_did_finish_launching(&self, notification: &NSNotification) {
             self.did_finish_launching(notification)
+        }
+
+        // Codex Mini: Finder delivers a reopen event to an already running bundle.
+        #[method(applicationShouldHandleReopen:hasVisibleWindows:)]
+        fn handle_reopen(&self, app: &NSApplication, visible: bool) -> bool {
+            if !visible {
+                for window in app.windows() {
+                    if unsafe { window.canBecomeMainWindow() } {
+                        if window.isMiniaturized() {
+                            unsafe { window.deminiaturize(None) };
+                        }
+                        window.makeKeyAndOrderFront(None);
+                        return false;
+                    }
+                }
+            }
+            true
         }
 
         #[method(applicationWillTerminate:)]

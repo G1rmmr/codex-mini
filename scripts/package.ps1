@@ -14,6 +14,11 @@ try {
     Compress-Archive -Path $package -DestinationPath "dist/$name.zip" -Force
     python scripts/check-publication.py --archive "dist/$name.zip"
     if ($LASTEXITCODE -ne 0) { throw 'Archive privacy verification failed.' }
+    $compiler = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+    $iscc = if ($compiler) { $compiler.Source } else { Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe' }
+    if (!(Test-Path -LiteralPath $iscc)) { throw 'Install Inno Setup 6 to build Setup.exe.' }
+    & $iscc "/DAppVersion=$version" "/DPayload=$package" "/O$(Join-Path $PWD dist)" "/F$name-Setup" scripts/windows-setup.iss
+    if ($LASTEXITCODE -ne 0) { throw 'Windows installer compilation failed.' }
 } finally {
     $resolvedStaging = [IO.Path]::GetFullPath($staging)
     if (-not $resolvedStaging.StartsWith($stagingRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {

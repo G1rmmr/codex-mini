@@ -176,3 +176,58 @@ fn save_review(pixmap: &tiny_skia::Pixmap, path: &str) {
         .write_image_data(&rgba)
         .unwrap();
 }
+
+#[test]
+fn long_editor_clips_partial_lines_at_the_text_boundary() {
+    crate::typography::initialize();
+    let content = text_editor::Content::with_text(&"경계에서 잘리는 한글 문장\n".repeat(30));
+    let mut renderer = iced::Renderer::new(iced::Font::DEFAULT, iced::Pixels(14.));
+    let viewport = Viewport::with_physical_size(iced::Size::new(240, 100), 1.);
+    let bounds = iced::Rectangle::with_size(viewport.logical_size());
+    let mut editor: Element<'_, Message> = text_editor(&content)
+        .on_action(Message::GlobalEdit)
+        .height(59)
+        .padding(4)
+        .line_height(iced::Pixels(20.))
+        .style(|_, _| text_editor::Style {
+            background: iced::Color::BLACK.into(),
+            border: Default::default(),
+            value: iced::Color::WHITE,
+            placeholder: iced::Color::WHITE,
+            selection: iced::Color::WHITE,
+        })
+        .into();
+    let mut tree = Tree::new(editor.as_widget());
+    let node = editor.as_widget_mut().layout(
+        &mut tree,
+        &renderer,
+        &layout::Limits::new(iced::Size::ZERO, bounds.size()),
+    );
+    renderer.reset(bounds);
+    editor.as_widget().draw(
+        &tree,
+        &mut renderer,
+        &iced::Theme::Dark,
+        &renderer::Style {
+            text_color: iced::Color::WHITE,
+        },
+        Layout::new(&node),
+        mouse::Cursor::Unavailable,
+        &bounds,
+    );
+    let mut pixels = tiny_skia::Pixmap::new(240, 100).unwrap();
+    renderer.draw(
+        &mut pixels.as_mut(),
+        &mut tiny_skia::Mask::new(240, 100).unwrap(),
+        &viewport,
+        &[bounds],
+        iced::Color::BLACK,
+    );
+    let lit = |y: usize| {
+        pixels.pixels()[y * 240..(y + 1) * 240]
+            .iter()
+            .any(|p| p.red() > 0)
+    };
+    assert!((4..55).any(lit));
+    assert!(!(55..100).any(lit), "glyphs escaped the editor clip");
+}

@@ -260,7 +260,9 @@ impl Settings {
             .filter(|r| r.project_id.is_none())
             .map(|r| r.cwd.clone())
             .collect();
-        folders.push(self.cwd.clone());
+        if !self.projects.is_empty() || self.next_project_id <= 1 {
+            folders.push(self.cwd.clone());
+        }
         for cwd in folders {
             if !self.projects.iter().any(|p| p.cwd == cwd) {
                 let name = std::path::Path::new(&cwd)

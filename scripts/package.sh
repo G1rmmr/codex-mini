@@ -50,15 +50,55 @@ PLIST
         sips -z "$double" "$double" assets/codex-mini-source.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
     done
     iconutil -c icns "$iconset" -o "$bundle/Resources/codex-mini.icns"
+    mkdir -p "$bundle/Resources/licenses"
+    cp LICENSE THIRD_PARTY_NOTICES.md "$bundle/Resources/licenses/"
+    cp dist/THIRD_PARTY_LICENSES.html "$bundle/Resources/licenses/dependency-licenses.html"
+    cp -R licenses/. "$bundle/Resources/licenses/"
     # Ad-hoc signing satisfies the local arm64 loader. This is not notarization.
     codesign --force --sign - "$package/Codex Mini.app"
     codesign --verify --deep --strict "$package/Codex Mini.app"
     # Signing changes the Mach-O bytes. Describe the executable we distribute.
     python3 scripts/release-inputs.py --record-build "$bundle/MacOS/codex-mini" --build-info "$package/BUILD_INFO.json"
     ditto -c -k --keepParent "$package" "dist/$name.zip"
+    image="$staging/image"
+    mkdir "$image"
+    ditto "$package/Codex Mini.app" "$image/Codex Mini.app"
+    ln -s /Applications "$image/Applications"
+    hdiutil create -ov -format UDZO -volname "Codex Mini" -srcfolder "$image" "dist/$name.dmg"
+    hdiutil verify "dist/$name.dmg"
 else
     cp dist/codex-mini "$package/"
     tar -czf "dist/$name.tar.gz" -C "$staging" "$name"
+    deb="$staging/deb"
+    install -Dm755 "$package/codex-mini" "$deb/usr/bin/codex-mini"
+    install -Dm644 assets/codex-mini.png "$deb/usr/share/pixmaps/codex-mini.png"
+    mkdir -p "$deb/DEBIAN" "$deb/usr/share/applications" "$deb/usr/share/doc/codex-mini"
+    cp -R "$package/licenses" "$package/docs" "$package/THIRD_PARTY_LICENSES.html" "$package/THIRD_PARTY_NOTICES.md" "$package/README.md" "$deb/usr/share/doc/codex-mini/"
+    cp LICENSE "$deb/usr/share/doc/codex-mini/copyright"
+    cat > "$deb/usr/share/applications/codex-mini.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Codex Mini
+Exec=codex-mini
+Icon=codex-mini
+Terminal=false
+Categories=Development;
+DESKTOP
+    mkdir -p "$staging/debian"
+    printf 'Source: codex-mini\nSection: devel\nPriority: optional\nMaintainer: G1rmmr <noreply@users.noreply.github.com>\n\nPackage: codex-mini\nArchitecture: any\nDescription: Native Codex desktop client\n' > "$staging/debian/control"
+    deps=$(cd "$staging" && dpkg-shlibdeps -O -e"$deb/usr/bin/codex-mini")
+    cat > "$deb/DEBIAN/control" <<CONTROL
+Package: codex-mini
+Version: $version
+Architecture: $(dpkg --print-architecture)
+Maintainer: G1rmmr <noreply@users.noreply.github.com>
+Section: devel
+Priority: optional
+Depends: ${deps#shlibs:Depends=}, libxkbcommon0, libx11-6, libwayland-client0
+Description: Native desktop client for the Codex CLI
+CONTROL
+    dpkg-deb --root-owner-group --build "$deb" "dist/$name.deb"
+    dpkg-deb --info "dist/$name.deb"
 fi
 
 python3 scripts/check-publication.py --archive "dist/$name.$([ "$platform" = macos ] && printf zip || printf tar.gz)"

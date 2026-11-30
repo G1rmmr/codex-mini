@@ -21,6 +21,13 @@ your OpenAI account terms and usage limits.
 - cargo-about — MIT OR Apache-2.0
 - GitHub Actions
 
+## Install
+
+GitHub Releases include a per-user Windows x64 Setup.exe, an Apple Silicon DMG
+(drag Codex Mini to Applications), and an amd64 Debian package (install with
+`sudo apt install ./codex-mini-<version>-linux-x86_64.deb`). Portable ZIP and
+tar.gz downloads remain available. Install the Codex CLI separately.
+
 ## Build
 
 Rust (pinned in `rust-toolchain.toml`), Python 3.11+, and [Codex CLI](https://github.com/openai/codex). The default build uses software rendering with X11 or Wayland on Linux. No WebView or GPU is required.
@@ -65,7 +72,7 @@ and `,` opens Settings.
 Use `Ctrl`/`Cmd` + `+`, `-`, or `0` to enlarge, shrink, or reset the whole interface.
 Zoom is also in Settings and the chat menu, and is remembered across restarts.
 Closing the window keeps work running; reopen it from the system tray (macOS: menu bar).
-On Linux, launching Mini again brings the existing window forward instead of starting another backend.
+Launching Mini again brings the existing window forward instead of starting another backend.
 Use the chat header's `···` → Quit to stop it. Follow-up questions also send a system notification,
 even when another request is pending or Auto-accept is on.
 Task notifications can be switched off under Settings → Notifications.

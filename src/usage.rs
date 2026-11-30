@@ -434,7 +434,7 @@ mod tests {
     }
 
     #[test]
-    fn current_tokens_and_context_update_before_turn_completion() {
+    fn cumulative_usage_stays_accurate_before_and_after_completion() {
         let mut meter = Meter::default();
         meter.attach("t", true);
         meter.begin("p", "m", "medium", "base");
@@ -455,6 +455,7 @@ mod tests {
         assert_eq!(meter.current().unwrap().status, "inProgress");
         assert_eq!(meter.context, Some((105, 128000)));
         assert!(meter.records.is_empty());
+        meter.update(&event(100, 100));
         meter.update(&event(200, 100));
         assert_eq!(
             meter
@@ -466,29 +467,24 @@ mod tests {
                 .input_tokens,
             200
         );
+        assert_eq!(
+            meter
+                .finish("completed")
+                .unwrap()
+                .tokens
+                .unwrap()
+                .input_tokens,
+            200
+        );
+        meter.update(&event(250, 50));
+        assert_eq!(meter.records.len(), 1);
+        assert_eq!(meter.records[0].tokens.as_ref().unwrap().input_tokens, 250);
+        assert_eq!(meter.records[0].tokens.as_ref().unwrap().total_tokens, 260);
+        meter.update(&event(100, 100));
+        assert_eq!(meter.total.unwrap().input_tokens, 250);
     }
     fn event(total: u64, last: u64) -> Value {
         json!({"threadId":"t","turnId":"r","tokenUsage":{"total":{"inputTokens":total,"cachedInputTokens":total/2,"outputTokens":10,"reasoningOutputTokens":4,"totalTokens":total+10},"last":{"inputTokens":last,"outputTokens":5,"totalTokens":last+5}}})
-    }
-    #[test]
-    fn duplicate_cumulative_events_and_late_completion_do_not_double_count() {
-        let mut m = Meter::default();
-        m.attach("t", true);
-        m.begin("p", "m", "medium", "base");
-        m.turn("r");
-        m.update(&event(100, 100));
-        m.update(&event(100, 100));
-        m.update(&event(200, 100));
-        assert_eq!(
-            m.finish("completed").unwrap().tokens.unwrap().input_tokens,
-            200
-        );
-        m.update(&event(250, 50));
-        assert_eq!(m.records.len(), 1);
-        assert_eq!(m.records[0].tokens.as_ref().unwrap().input_tokens, 250);
-        assert_eq!(m.records[0].tokens.as_ref().unwrap().total_tokens, 260);
-        m.update(&event(100, 100));
-        assert_eq!(m.total.unwrap().input_tokens, 250);
     }
     #[test]
     fn resume_does_not_charge_old_history_to_current_turn() {

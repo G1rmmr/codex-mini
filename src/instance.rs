@@ -1,5 +1,4 @@
-//! A second Linux launch activates the primary window through the session bus.
-#[cfg(any(target_os = "linux", test))]
+//! Route normal launches to the existing desktop window.
 use crate::runtime::Wake;
 use std::sync::{
     Arc,
@@ -12,14 +11,22 @@ impl Activation {
     pub fn take(&self) -> bool {
         self.0.swap(false, Ordering::AcqRel)
     }
-    #[cfg(any(target_os = "linux", test))]
     fn show(&self, wake: &Wake) {
         self.0.store(true, Ordering::Release);
         wake.request_repaint();
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(windows)]
+#[path = "instance_windows.rs"]
+mod native;
+#[cfg(target_os = "macos")]
+#[path = "instance_macos.rs"]
+mod native;
+#[cfg(any(windows, target_os = "macos"))]
+pub use native::{Guard, acquire};
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub enum Launch {
     Primary(Guard),
     Activated,

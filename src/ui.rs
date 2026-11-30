@@ -62,6 +62,7 @@ pub enum Page {
     Chat,
     Settings,
     Project,
+    RemoveProject,
     Global,
     Usage,
     Resources,
@@ -115,7 +116,11 @@ pub enum Message {
     Latest,
     ProjectNew,
     ProjectEdit,
-    ProjectField(u8, String),
+    ProjectName(String),
+    PickFolder,
+    FolderPicked(Option<String>),
+    ConfirmProjectRemoval,
+    RemoveProject,
     ProjectInstructions(text_editor::Action),
     ProjectSave,
     Language(bool),
@@ -129,12 +134,14 @@ pub enum Message {
     GlobalField(String, String),
     GlobalSave(bool),
     GlobalReload,
-    Binary(String),
+    PickExecutable(bool),
+    ExecutablePicked(bool, Option<String>),
     SaveBinary,
     RefreshSkills,
     Skill(String, bool),
     LocalSkill(String, bool),
-    McpField(u8, String),
+    McpName(String),
+    McpUrl(String),
     McpHttp(bool),
     McpApply,
     McpEdit(String),
@@ -168,8 +175,6 @@ pub enum Message {
 pub enum Popup {
     Model,
     Chat,
-    Composer,
-    Usage,
 }
 
 struct CachedMarkdown {
@@ -264,7 +269,7 @@ pub fn run(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let wake = Wake::default();
     let activation = crate::instance::Activation::default();
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let _instance = if smoke_output.is_none() && benchmark_output.is_none() {
         match crate::instance::acquire(activation.clone(), wake.clone())
             .map_err(std::io::Error::other)?
@@ -321,14 +326,12 @@ pub fn run(
         let mut app = App {
             #[cfg(test)]
             retain_message_layout: true,
-            popup: std::env::args()
-                .any(|a| a == "--usage-popup")
-                .then_some(Popup::Usage),
+            popup: None,
             core,
             wake: wake.clone(),
             activation: activation.clone(),
             window: id,
-            page: if std::env::args().any(|a| a == "--usage") {
+            page: if std::env::args().any(|a| matches!(a.as_str(), "--usage" | "--usage-popup")) {
                 Page::Usage
             } else if std::env::args().any(|a| a == "--settings") {
                 Page::Settings
@@ -441,7 +444,7 @@ impl App {
             subscriptions
                 .push(iced::time::every(Duration::from_secs(2)).map(|_| Message::RefreshResources));
         }
-        let usage_visible = self.page == Page::Usage || self.popup == Some(Popup::Usage);
+        let usage_visible = self.page == Page::Usage;
         if !self.core.hidden
             && ((self.core.busy && self.page == Page::Chat)
                 || (self.core.running_count() > 0 && usage_visible))
@@ -565,9 +568,6 @@ impl App {
                 } else {
                     Some(popup)
                 };
-                if self.popup == Some(Popup::Usage) {
-                    self.core.refresh_rate_limits();
-                }
             }
             Message::Capture => task = window::screenshot(self.window).map(Message::Captured),
             Message::Captured(screenshot) => {
@@ -917,6 +917,7 @@ impl App {
                 self.page = Page::Project;
             }
             Message::ProjectEdit => {
+                self.popup = None;
                 self.core.project_editor = self.core.settings.active().cloned();
                 self.instructions = text_editor::Content::with_text(
                     self.core
@@ -927,12 +928,56 @@ impl App {
                 self.core.project_error = None;
                 self.page = Page::Project;
             }
-            Message::ProjectField(field, value) => {
+            Message::ProjectName(name) => {
                 if let Some(p) = &mut self.core.project_editor {
-                    if field == 0 {
-                        p.name = value;
+                    p.name = name;
+                }
+            }
+            Message::PickFolder => {
+                if let Some(p) = &self.core.project_editor {
+                    let cwd = p.cwd.clone();
+                    task = window::run(self.window, move |owner| {
+                        rfd::AsyncFileDialog::new()
+                            .set_parent(owner)
+                            .set_directory(cwd)
+                    })
+                    .then(|dialog| {
+                        Task::perform(
+                            async move {
+                                dialog
+                                    .pick_folder()
+                                    .await
+                                    .map(|f| f.path().to_string_lossy().into_owned())
+                            },
+                            Message::FolderPicked,
+                        )
+                    });
+                }
+            }
+            Message::FolderPicked(path) => {
+                if self.page == Page::Project
+                    && let (Some(p), Some(path)) = (&mut self.core.project_editor, path)
+                {
+                    p.cwd = path;
+                }
+            }
+            Message::ConfirmProjectRemoval => self.page = Page::RemoveProject,
+            Message::RemoveProject => {
+                if let Some(id) = self.core.project_editor.as_ref().map(|p| p.id)
+                    && self.page == Page::RemoveProject
+                {
+                    if self.core.remove_project(id) {
+                        self.core.project_editor = None;
+                        self.reset_chat();
                     } else {
-                        p.cwd = value;
+                        self.core.project_error = Some(
+                            self.label(
+                                "진행 중인 작업이 끝난 뒤 삭제하세요.",
+                                "Wait for pending work to finish.",
+                            )
+                            .into(),
+                        );
+                        self.page = Page::Project;
                     }
                 }
             }
@@ -1018,7 +1063,50 @@ impl App {
                     self.core.global.load(&self.wake);
                 }
             }
-            Message::Binary(value) => self.core.global.binary_draft = Some(value),
+            Message::PickExecutable(codex) => {
+                if self.global_idle() {
+                    let g = &self.core.global;
+                    let path = if codex {
+                        g.binary_draft.as_deref().unwrap_or(&self.core.binary)
+                    } else {
+                        &g.mcp_command
+                    };
+                    let dir = std::path::Path::new(path)
+                        .parent()
+                        .filter(|p| p.is_dir())
+                        .map(ToOwned::to_owned);
+                    task = window::run(self.window, move |owner| {
+                        let dialog = rfd::AsyncFileDialog::new().set_parent(owner);
+                        if let Some(dir) = dir {
+                            dialog.set_directory(dir)
+                        } else {
+                            dialog
+                        }
+                    })
+                    .then(move |dialog| {
+                        Task::perform(
+                            async move {
+                                dialog
+                                    .pick_file()
+                                    .await
+                                    .map(|file| file.path().to_string_lossy().into_owned())
+                            },
+                            move |path| Message::ExecutablePicked(codex, path),
+                        )
+                    });
+                }
+            }
+            Message::ExecutablePicked(codex, path) => {
+                if let Some(path) = path
+                    && self.global_idle()
+                {
+                    if codex {
+                        self.core.global.binary_draft = Some(path);
+                    } else {
+                        self.core.global.mcp_command = path;
+                    }
+                }
+            }
             Message::SaveBinary => {
                 if self.global_idle()
                     && let Some(value) = &self.core.global.binary_draft
@@ -1066,12 +1154,8 @@ impl App {
                     self.core.save();
                 }
             }
-            Message::McpField(field, value) => match field {
-                0 => self.core.global.mcp_name = value,
-                1 => self.core.global.mcp_command = value,
-                2 => self.core.global.mcp_args = value,
-                _ => self.core.global.mcp_url = value,
-            },
+            Message::McpName(value) => self.core.global.mcp_name = value,
+            Message::McpUrl(value) => self.core.global.mcp_url = value,
             Message::McpHttp(value) => self.core.global.mcp_http = value,
             Message::McpApply => {
                 if self.global_idle() {
@@ -1259,7 +1343,10 @@ impl App {
                 }
             }
             Message::CancelDelete => self.core.delete_chat = None,
-            Message::Compact => self.core.compact(),
+            Message::Compact => {
+                self.popup = None;
+                self.core.compact();
+            }
             Message::CancelQueued(index) => {
                 let job = if let Some(i) = index {
                     self.core
@@ -1413,11 +1500,9 @@ impl App {
     }
     fn show(&mut self) -> Task<Message> {
         self.core.hidden = false;
-        Task::batch([
-            window::set_mode(self.window, window::Mode::Windowed),
-            window::minimize(self.window, false),
-            window::gain_focus(self.window),
-        ])
+        window::set_mode(self.window, window::Mode::Windowed)
+            .chain(window::minimize(self.window, false))
+            .chain(window::gain_focus(self.window))
     }
     fn quit(&mut self) -> Task<Message> {
         if self.core.running_count() > 0
@@ -1603,7 +1688,7 @@ impl App {
         let content = match self.page {
             Page::Chat => self.chat_view(),
             Page::Settings => self.settings_view(),
-            Page::Project => self.project_view(),
+            Page::Project | Page::RemoveProject => self.project_view(),
             Page::Global => self.global_view(),
             Page::Usage => self.usage_view(),
             Page::Resources => self.resources_view(),
@@ -1964,16 +2049,14 @@ impl App {
     fn chat_view(&self) -> Element<'_, Message> {
         use crate::icons::Kind;
         let c = &self.core;
+        if c.settings.projects.is_empty() {
+            return container(
+                button(self.label("프로젝트 추가", "Add project")).on_press(Message::ProjectNew),
+            )
+            .center(Fill)
+            .into();
+        }
         let colors = c.settings.theme.colors();
-        let model = if c.settings.model.is_empty() {
-            "Codex"
-        } else {
-            c.models
-                .iter()
-                .find(|m| string(m, "model") == c.settings.model)
-                .and_then(|m| m["displayName"].as_str())
-                .unwrap_or(&c.settings.model)
-        };
         let mut header = row![].spacing(6).align_y(iced::Center);
         if !self.sidebar_docked() {
             header = header
@@ -2002,7 +2085,7 @@ impl App {
                 },
                 |r| r.title.lines().next().unwrap_or(&r.title),
             );
-        let title_budget = ((self.workspace_width() - 320.).max(70.) / 14.) as usize;
+        let title_budget = ((self.workspace_width() - 200.).max(70.) / 14.) as usize;
         header = header.push(
             column![
                 text(elide(project, title_budget)).size(14),
@@ -2013,30 +2096,12 @@ impl App {
             .spacing(2)
             .width(Fill),
         );
-        header = header.push(
-            button(
-                row![
-                    text(elide(model, 18)).size(13),
-                    crate::icons::view(Kind::Down, colors.muted, 12.)
-                ]
-                .spacing(6)
-                .align_y(iced::Center),
-            )
-            .padding([9, 10])
-            .style(button::text)
-            .on_press_maybe((c.ready && !c.needs_auth).then_some(Message::Menu(Popup::Model))),
-        );
         if !c.ready && !c.loading && !c.transcript.messages.is_empty() {
             header =
                 header.push(self.small_button(self.label("연결", "Connect"), Message::Connect));
         }
-        if c.ready && !c.needs_auth && self.workspace_width() >= 600. {
-            header = header.push(
-                self.small_button(self.label("사용량", "Usage"), Message::Menu(Popup::Usage)),
-            );
-        }
         header = header.push(self.icon_button(
-            Kind::More,
+            Kind::Sliders,
             self.label("대화 메뉴", "Chat menu"),
             Message::Menu(Popup::Chat),
         ));
@@ -2048,9 +2113,6 @@ impl App {
             container(widget::rule::horizontal(1)).height(2)
         ]
         .height(Fill);
-        if matches!(self.popup, Some(Popup::Model | Popup::Chat | Popup::Usage)) {
-            body = body.push(container(self.popup_view()).padding([0, 24]));
-        }
         let gutter = if self.workspace_width() < 600. {
             12
         } else {
@@ -2178,34 +2240,30 @@ impl App {
                     .padding([if tight { 6 } else { 12 }, gutter]),
             );
         }
-        body.into()
+        let mut layers = widget::stack![body];
+        if self.popup == Some(Popup::Chat) {
+            let dismiss =
+                widget::mouse_area(space().width(Fill).height(Fill)).on_press(Message::Dismiss);
+            let menu = container(scrollable(self.popup_view()))
+                .width(self.workspace_width().min(300.) - 16.)
+                .max_height((self.logical_height() - 100.).max(100.))
+                .style(self.surface(8.));
+            let overlay =
+                container(widget::opaque(menu))
+                    .align_right(Fill)
+                    .padding(iced::Padding {
+                        top: 49.,
+                        right: 10.,
+                        ..Default::default()
+                    });
+            layers = layers.push(widget::opaque(dismiss)).push(overlay);
+        }
+        layers.into()
     }
     fn popup_view(&self) -> Element<'_, Message> {
         let c = &self.core;
         let mut content = column![].spacing(10);
         match self.popup {
-            Some(Popup::Usage) => {
-                let summary = container(scrollable(container(self.usage_summary()).padding(
-                    iced::Padding {
-                        right: 14.,
-                        ..Default::default()
-                    },
-                )))
-                .max_height((self.logical_height() - 310.).clamp(120., 340.));
-                return container(
-                    column![
-                        summary,
-                        self.small_button(
-                            self.label("기록 보기", "View history"),
-                            Message::Page(Page::Usage)
-                        )
-                    ]
-                    .spacing(8),
-                )
-                .padding(14)
-                .style(self.surface(12.))
-                .into();
-            }
             Some(Popup::Model) => {
                 let mut models = vec![String::new()];
                 models.extend(c.models.iter().map(|m| string(m, "model").into()));
@@ -2217,60 +2275,61 @@ impl App {
                         Message::Model,
                     ));
                 } else {
-                    content = content.push(text(&c.settings.model).size(14));
+                    content = content.push(
+                        text(if c.settings.model.is_empty() {
+                            self.label("기본 모델", "Default model")
+                        } else {
+                            &c.settings.model
+                        })
+                        .size(14),
+                    );
                 }
                 content = content.push(self.effort_selector());
             }
-            Some(Popup::Composer) => {
-                content = content.push(self.effort_selector()).push(
-                    checkbox(c.auto_accept)
-                        .label(self.label("자동수락", "Auto-accept"))
-                        .on_toggle(Message::AutoAccept)
-                        .text_size(14),
-                );
-            }
             _ => {
-                content = content.push(self.zoom_controls());
-                content = content
-                    .push(text(c.settings.active().map_or("", |p| p.name.as_str())).size(14))
-                    .push(
-                        text(&c.settings.cwd)
-                            .size(12)
-                            .color(c.settings.theme.colors().muted),
-                    );
-                // Build a normal row before wrapping so each action keeps its own hit area.
-                let buttons = row![
-                    self.small_button(
+                let item = |label, action| self.small_button(label, action).width(Fill);
+                content = column![
+                    text(c.settings.active().map_or("", |p| p.name.as_str())).size(13),
+                    item(
                         self.label("프로젝트 편집", "Edit project"),
                         Message::ProjectEdit
                     ),
-                    self.small_button(self.label("컨텍스트 압축", "Compact"), Message::Compact),
-                    self.small_button(self.label("사용량", "Usage"), Message::Page(Page::Usage)),
-                    self.small_button(
+                    widget::rule::horizontal(1),
+                    self.effort_selector(),
+                    checkbox(c.auto_accept)
+                        .label(self.label("자동 수락", "Auto-accept"))
+                        .on_toggle(Message::AutoAccept)
+                        .text_size(13),
+                    item(
+                        self.label("컨텍스트 압축", "Compact context"),
+                        Message::Compact
+                    ),
+                    widget::rule::horizontal(1),
+                    self.zoom_controls(),
+                    item(
                         self.label("리소스", "Resources"),
                         Message::Page(Page::Resources)
-                    )
-                ]
-                .spacing(4);
-                content = content.push(buttons.wrap());
-                content = content.push(
+                    ),
+                    widget::rule::horizontal(1),
+                    item(
+                        if c.ready {
+                            self.label("연결 종료", "Disconnect")
+                        } else {
+                            self.label("연결", "Connect")
+                        },
+                        if c.ready {
+                            Message::Disconnect
+                        } else {
+                            Message::Connect
+                        }
+                    ),
                     row![
-                        self.small_button(
-                            self.label(
-                                if c.ready { "연결 종료" } else { "연결" },
-                                if c.ready { "Disconnect" } else { "Connect" }
-                            ),
-                            if c.ready {
-                                Message::Disconnect
-                            } else {
-                                Message::Connect
-                            }
-                        ),
-                        self.small_button(self.label("숨기기", "Hide"), Message::Hide),
-                        self.small_button(self.label("종료", "Quit"), Message::Quit)
+                        item(self.label("창 숨기기", "Hide window"), Message::Hide),
+                        item(self.label("앱 종료", "Quit app"), Message::Quit)
                     ]
                     .spacing(4),
-                );
+                ]
+                .spacing(6);
             }
         }
         container(content)
@@ -2494,13 +2553,7 @@ impl App {
                 value: colors.text,
                 selection: colors.hover,
             });
-        let mut controls = row![self.icon_button(
-            Kind::Sliders,
-            self.label("대화 옵션", "Chat options"),
-            Message::Menu(Popup::Composer)
-        )]
-        .spacing(8)
-        .align_y(iced::Center);
+        let mut controls = row![].spacing(6).align_y(iced::Center);
         controls = controls.push(widget::tooltip(
             button(
                 text(self.label(
@@ -2569,14 +2622,43 @@ impl App {
             },
             ..Default::default()
         });
+        let model = if c.settings.model.is_empty() {
+            "Codex"
+        } else {
+            c.models
+                .iter()
+                .find(|m| string(m, "model") == c.settings.model)
+                .and_then(|m| m["displayName"].as_str())
+                .unwrap_or(&c.settings.model)
+        };
+        let model_button = button(
+            row![
+                text(elide(
+                    model,
+                    if self.workspace_width() < 400. { 8 } else { 13 }
+                ))
+                .size(13),
+                crate::icons::view(Kind::Down, colors.muted, 10.)
+            ]
+            .spacing(4)
+            .align_y(iced::Center),
+        )
+        .padding([8, 5])
+        .style(button::text)
+        .on_press_maybe((c.ready && !c.needs_auth).then_some(Message::Menu(Popup::Model)));
+        controls = controls.push(widget::tooltip(
+            model_button,
+            text(model).size(12),
+            widget::tooltip::Position::Top,
+        ));
         controls = controls.push(widget::tooltip(
             send,
             text(self.label("전송", "Send")).size(12),
             widget::tooltip::Position::Top,
         ));
         let mut area = column![].spacing(10);
-        if self.popup == Some(Popup::Composer) {
-            area = area.push(self.popup_view());
+        if self.popup == Some(Popup::Model) {
+            area = area.push(container(container(self.popup_view()).width(240)).align_right(Fill));
         }
         if let Some(error) = &c.error {
             area = area.push(text(c.settings.language.message(error).into_owned()).size(13));
@@ -3074,24 +3156,38 @@ impl App {
         let Some(p) = &self.core.project_editor else {
             return text(self.label("프로젝트를 선택하세요.", "Select a project.")).into();
         };
+        if self.page == Page::RemoveProject {
+            return column![
+                self.heading(self.label("프로젝트 삭제", "Remove project")), text(&p.name),
+                text(self.label("이 앱의 프로젝트와 최근 대화 목록에서 제거합니다. 작업 폴더와 Codex에 저장된 대화는 유지됩니다.", "Remove this project and its recent chats from this app. Files and Codex threads are kept.")),
+                row![button(self.label("취소", "Cancel")).on_press(Message::Page(Page::Project)),
+                     button(self.label("삭제", "Remove")).style(button::danger).on_press(Message::RemoveProject)].spacing(8)
+            ].spacing(12).into();
+        }
+        let title = if p.id == 0 {
+            self.label("프로젝트 추가", "New project")
+        } else {
+            self.label("프로젝트 편집", "Edit project")
+        };
+        let mut header = row![self.heading(title), space().width(Fill)].align_y(iced::Center);
+        if p.id != 0 {
+            header = header.push(self.small_button(
+                self.label("프로젝트 삭제…", "Remove project…"),
+                Message::ConfirmProjectRemoval,
+            ));
+        }
         let mut content = column![
-            self.heading(self.label(
-                if p.id == 0 {
-                    "프로젝트 추가"
-                } else {
-                    "프로젝트 편집"
-                },
-                if p.id == 0 {
-                    "New project"
-                } else {
-                    "Edit project"
-                }
-            )),
+            header,
             text(self.label("이름", "Name")).size(12),
             text_input(self.label("프로젝트 이름", "Project name"), &p.name)
-                .on_input(|v| Message::ProjectField(0, v)),
+                .on_input(Message::ProjectName),
             text(self.label("작업 폴더", "Working directory")).size(12),
-            text_input("/path/to/project", &p.cwd).on_input(|v| Message::ProjectField(1, v)),
+            row![
+                button(self.label("폴더 선택…", "Choose folder…")).on_press(Message::PickFolder),
+                text(&p.cwd).size(13)
+            ]
+            .spacing(12)
+            .align_y(iced::Center),
             text(self.label("프로젝트 지침 · 선택", "Project instructions · optional")).size(12),
             text_editor(&self.instructions)
                 .on_action(Message::ProjectInstructions)
@@ -3211,17 +3307,69 @@ impl App {
                         .get(key)
                         .and_then(toml_edit::Item::as_str)
                         .unwrap_or("");
+                    let default_label = self.label("Codex 기본값", "Codex default");
+                    let mut options = vec![String::new()];
+                    match key {
+                        "model" => options.extend(
+                            self.core
+                                .models
+                                .iter()
+                                .map(|m| string(m, "model").to_owned()),
+                        ),
+                        "model_reasoning_effort" => {
+                            let model = d.parsed.get("model").and_then(toml_edit::Item::as_str);
+                            let catalog = self.core.models.iter().find(|m| match model {
+                                Some(id) => string(m, "model") == id,
+                                None => m["isDefault"] == true,
+                            });
+                            if let Some(efforts) =
+                                catalog.and_then(|m| m["supportedReasoningEfforts"].as_array())
+                            {
+                                options.extend(
+                                    efforts
+                                        .iter()
+                                        .filter_map(|e| e["reasoningEffort"].as_str())
+                                        .map(str::to_owned),
+                                );
+                            } else {
+                                options
+                                    .extend(["low", "medium", "high", "xhigh"].map(str::to_owned));
+                            }
+                        }
+                        "approval_policy" => {
+                            options.extend(["on-request", "never"].map(str::to_owned))
+                        }
+                        _ => options.extend(
+                            ["read-only", "workspace-write", "danger-full-access"]
+                                .map(str::to_owned),
+                        ),
+                    }
+                    if !options.iter().any(|v| v == value) {
+                        options.push(value.to_owned());
+                    }
+                    let structured = d.parsed.get(key).is_some_and(|v| v.as_str().is_none());
+                    let field = if idle && d.config_valid && !structured {
+                        choices(options, value, default_label, move |v| {
+                            Message::GlobalField(key.into(), v)
+                        })
+                    } else {
+                        text(if structured {
+                            self.label(
+                                "사용자 지정 · 고급 탭에서 편집",
+                                "Custom · edit in Advanced",
+                            )
+                        } else if value.is_empty() {
+                            default_label
+                        } else {
+                            value
+                        })
+                        .size(13)
+                        .into()
+                    };
                     content = content.push(
-                        row![
-                            text(self.label(ko, en)).width(140).size(13),
-                            text_input(self.label("Codex 기본값", "Codex default"), value)
-                                .on_input_maybe(
-                                    (idle && d.config_valid)
-                                        .then_some(move |v| Message::GlobalField(key.into(), v))
-                                )
-                        ]
-                        .spacing(12)
-                        .align_y(iced::Center),
+                        row![text(self.label(ko, en)).width(140).size(13), field]
+                            .spacing(12)
+                            .align_y(iced::Center),
                     );
                 }
                 content = content.push(
@@ -3268,15 +3416,22 @@ impl App {
                 content = content
                     .push(text(self.label("Codex 실행 파일", "Codex executable")).size(13))
                     .push(
-                        text_input(
-                            "codex",
-                            g.binary_draft.as_deref().unwrap_or(&self.core.binary),
-                        )
-                        .on_input(Message::Binary),
+                        row![
+                            button(self.label("파일 선택…", "Choose file…"))
+                                .on_press_maybe(idle.then_some(Message::PickExecutable(true))),
+                            text(g.binary_draft.as_deref().unwrap_or(&self.core.binary)).size(13)
+                        ]
+                        .spacing(10)
+                        .align_y(iced::Center),
                     )
                     .push(
-                        button(self.label("실행 경로 저장", "Save executable"))
-                            .on_press_maybe(idle.then_some(Message::SaveBinary)),
+                        button(self.label("실행 경로 저장", "Save executable")).on_press_maybe(
+                            (idle
+                                && g.binary_draft
+                                    .as_ref()
+                                    .is_some_and(|p| p != &self.core.binary))
+                            .then_some(Message::SaveBinary),
+                        ),
                     )
                     .push(widget::rule::horizontal(1));
                 if let Some(servers) = d
@@ -3313,22 +3468,26 @@ impl App {
                     )
                     .push(
                         text_input(self.label("서버 이름", "Server name"), &g.mcp_name)
-                            .on_input(|v| Message::McpField(0, v)),
+                            .on_input(Message::McpName),
                     )
-                    .push(
-                        checkbox(g.mcp_http)
-                            .label("HTTP URL")
-                            .on_toggle(Message::McpHttp),
-                    );
+                    .push(pick_list(
+                        ["stdio", "HTTP"],
+                        Some(if g.mcp_http { "HTTP" } else { "stdio" }),
+                        |v| Message::McpHttp(v == "HTTP"),
+                    ));
                 if g.mcp_http {
-                    content = content.push(
-                        text_input("https://…", &g.mcp_url).on_input(|v| Message::McpField(3, v)),
-                    );
+                    content =
+                        content.push(text_input("https://…", &g.mcp_url).on_input(Message::McpUrl));
                 } else {
                     content = content
                         .push(
-                            text_input(self.label("실행 파일", "Command"), &g.mcp_command)
-                                .on_input(|v| Message::McpField(1, v)),
+                            row![
+                                button(self.label("실행 파일 선택…", "Choose executable…"))
+                                    .on_press_maybe(idle.then_some(Message::PickExecutable(false))),
+                                text(&g.mcp_command).size(13)
+                            ]
+                            .spacing(10)
+                            .align_y(iced::Center),
                         )
                         .push(
                             column![
@@ -3847,19 +4006,7 @@ mod tests {
         assert!(composer_binding(key(false, false)).is_none());
     }
     #[test]
-    fn composing_text_cannot_be_sent() {
-        let mut app = fixture();
-        app.core.ready = true;
-        app.core.prompt = "한글".into();
-        let _ = app.update(Message::Composing(true));
-        let _ = app.update(Message::Send);
-        assert_eq!(app.core.prompt, "한글");
-        assert!(app.core.pending.is_empty());
-        let _ = app.update(Message::Composing(false));
-        assert!(!app.core.prompt_composing);
-    }
-    #[test]
-    fn korean_typing_and_preedit_do_not_rescan_history_or_schedule_scroll() {
+    fn korean_preedit_keeps_the_draft_unsent_and_defers_history_updates() {
         let mut app = fixture();
         app.core
             .transcript
@@ -3879,10 +4026,14 @@ mod tests {
                 0
             );
         }
+        assert_eq!(app.markdown.values().next().unwrap().source, cached);
+        app.core.ready = true;
+        let _ = app.update(Message::Send);
+        assert!(app.core.pending.is_empty());
         assert_eq!(app.core.prompt, "한글을 바로 입력합니다");
         assert_eq!(app.composer.text(), app.core.prompt);
-        assert_eq!(app.markdown.values().next().unwrap().source, cached);
         assert_eq!(app.update(Message::Composing(false)).units(), 0);
+        assert!(!app.core.prompt_composing);
         assert_eq!(app.update(Message::Scrolled(false)).units(), 0);
         let _ = app.update(Message::Wake);
         assert_eq!(
@@ -4054,42 +4205,6 @@ mod tests {
         }
     }
     #[test]
-    fn zoom_changes_everything_with_limits_reset_and_ime_safe_shortcuts() {
-        let mut app = fixture();
-        app.core.prompt = "작성 중인 한글".into();
-        app.sync();
-        let _ = app.update(Message::Composing(true));
-        let _ = app.update(Message::Zoom(50));
-        assert_eq!(app.core.settings.zoom_percent, 150);
-        assert!(!app.sidebar_docked());
-        assert!(
-            app.sidebar,
-            "zoom must preserve the desktop navigation preference"
-        );
-        assert!(app.core.prompt_composing);
-        assert_eq!(app.composer.text(), "작성 중인 한글");
-        let _ = app.update(Message::Zoom(-500));
-        assert_eq!(app.core.settings.zoom_percent, 75);
-        let _ = app.update(Message::Zoom(500));
-        assert_eq!(app.core.settings.zoom_percent, 200);
-        let _ = app.update(Message::Zoom(0));
-        assert_eq!(app.core.settings.zoom_percent, 100);
-        let command = iced::keyboard::Modifiers::COMMAND;
-        for (key, expected) in [("+", 10), ("=", 10), ("-", -10), ("0", 0)] {
-            assert_eq!(
-                zoom_shortcut(&iced::keyboard::Key::Character(key.into()), command),
-                Some(expected)
-            );
-            assert_eq!(
-                zoom_shortcut(
-                    &iced::keyboard::Key::Character(key.into()),
-                    iced::keyboard::Modifiers::empty()
-                ),
-                None
-            );
-        }
-    }
-    #[test]
     fn direct_auto_accept_toggle_accepts_approvals_and_can_be_turned_off() {
         let mut app = fixture();
         let _ = app.update(Message::AutoAccept(true));
@@ -4171,19 +4286,6 @@ mod tests {
         assert!(answers_complete(app.core.approvals.front().unwrap()));
     }
     #[test]
-    fn view_builds_in_both_themes_at_the_minimum_size() {
-        let mut app = fixture();
-        populate_preview(&mut app.core);
-        app.width = 560.;
-        app.sidebar = false;
-        for theme in [Theme::Dark, Theme::Light] {
-            app.core.settings.theme = theme;
-            app.sync();
-            let _ = app.view(app.window);
-        }
-    }
-
-    #[test]
     fn project_can_exclude_mcp_servers_not_listed_in_global_config() {
         let mut app = fixture();
         app.mcp_exclusions = text_editor::Content::with_text("project-server\nsecond_server");
@@ -4198,7 +4300,7 @@ mod tests {
     fn escape_closes_the_menu_before_leaving_the_current_page() {
         let mut app = fixture();
         app.page = Page::Settings;
-        let _ = app.update(Message::Menu(Popup::Composer));
+        let _ = app.update(Message::Menu(Popup::Chat));
         let _ = app.update(Message::Dismiss);
         assert_eq!(app.popup, None);
         assert_eq!(app.page, Page::Settings);
@@ -4227,9 +4329,23 @@ mod tests {
             window::Event::Resized(DESKTOP_SIZE),
         ));
         assert!(app.sidebar_docked());
+        let _ = app.update(Message::Composing(true));
         let _ = app.update(Message::Zoom(50));
+        assert_eq!(app.core.settings.zoom_percent, 150);
         assert!(!app.sidebar_docked());
+        assert!(
+            app.sidebar,
+            "zoom must preserve the desktop navigation preference"
+        );
+        assert!(app.core.prompt_composing);
+        assert_eq!(app.composer.text(), "draft 한글");
+        let _ = app.update(Message::Zoom(-500));
+        assert_eq!(app.core.settings.zoom_percent, 75);
+        let _ = app.update(Message::Zoom(500));
+        assert_eq!(app.core.settings.zoom_percent, 200);
         let _ = app.update(Message::Zoom(0));
+        assert_eq!(app.core.settings.zoom_percent, 100);
+        let _ = app.update(Message::Composing(false));
         assert!(app.sidebar_docked());
         assert_eq!(app.core.prompt, "draft 한글");
         let _ = app.update(Message::Sidebar);
@@ -4280,6 +4396,19 @@ mod tests {
         assert!(app.popup.is_none());
         assert!(!app.sidebar_overlay);
         assert_eq!(app.composer.text(), "작성 중인 한글");
+        for (key, expected) in [("+", 10), ("=", 10), ("-", -10), ("0", 0)] {
+            assert_eq!(
+                zoom_shortcut(&iced::keyboard::Key::Character(key.into()), command),
+                Some(expected)
+            );
+            assert_eq!(
+                zoom_shortcut(
+                    &iced::keyboard::Key::Character(key.into()),
+                    iced::keyboard::Modifiers::empty()
+                ),
+                None
+            );
+        }
         for key in ["n", "b", ",", "l"] {
             let key = iced::keyboard::Key::Character(key.into());
             assert!(workspace_shortcut(&key, command).is_some());

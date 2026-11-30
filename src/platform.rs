@@ -33,6 +33,78 @@ pub fn settings_dir() -> Option<PathBuf> {
     }
 }
 
+pub fn configured_binary(configured: &str) -> String {
+    #[cfg(windows)]
+    if is_store_cli(configured) {
+        if let Some(path) = store_cli() {
+            return path.to_string_lossy().into_owned();
+        }
+        if !std::path::Path::new(configured).is_file() {
+            return codex_binary();
+        }
+    }
+    if configured.is_empty() || configured == "codex" {
+        codex_binary()
+    } else {
+        configured.to_owned()
+    }
+}
+
+#[cfg(windows)]
+pub fn is_store_cli(path: &str) -> bool {
+    let path = path.replace('/', "\\").to_ascii_lowercase();
+    path.contains("\\windowsapps\\openai.codex_")
+        && path.ends_with("__2p2nqsd0c76g0\\app\\resources\\codex.exe")
+}
+
+#[cfg(windows)]
+fn store_cli() -> Option<PathBuf> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt, ptr::null_mut};
+    use windows_sys::Win32::{
+        Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS},
+        Storage::Packaging::Appx::{GetPackagePathByFullName, GetPackagesByPackageFamily},
+    };
+    let family = windows_sys::core::w!("OpenAI.Codex_2p2nqsd0c76g0");
+    let (mut count, mut length) = (0, 0);
+    // The package API returns pointers into our UTF-16 buffer on its second call.
+    unsafe {
+        if GetPackagesByPackageFamily(family, &mut count, null_mut(), &mut length, null_mut())
+            != ERROR_INSUFFICIENT_BUFFER
+        {
+            return None;
+        }
+        let mut names = vec![null_mut(); count as usize];
+        let mut buffer = vec![0; length as usize];
+        if GetPackagesByPackageFamily(
+            family,
+            &mut count,
+            names.as_mut_ptr(),
+            &mut length,
+            buffer.as_mut_ptr(),
+        ) != ERROR_SUCCESS
+        {
+            return None;
+        }
+        for name in names.into_iter().take(count as usize) {
+            let mut size = 0;
+            if GetPackagePathByFullName(name, &mut size, null_mut()) != ERROR_INSUFFICIENT_BUFFER {
+                continue;
+            }
+            let mut path = vec![0; size as usize];
+            if GetPackagePathByFullName(name, &mut size, path.as_mut_ptr()) == ERROR_SUCCESS
+                && size > 0
+            {
+                let exe = PathBuf::from(OsString::from_wide(&path[..size as usize - 1]))
+                    .join("app/resources/codex.exe");
+                if exe.is_file() {
+                    return Some(exe);
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Finder and Explorer may not inherit the shell's PATH.
 pub fn codex_binary() -> String {
     let mut dirs: Vec<PathBuf> = env::var_os("PATH")
@@ -61,6 +133,10 @@ pub fn codex_binary() -> String {
                 return path.to_string_lossy().into_owned();
             }
         }
+    }
+    #[cfg(windows)]
+    if let Some(path) = store_cli() {
+        return path.to_string_lossy().into_owned();
     }
     "codex".into()
 }

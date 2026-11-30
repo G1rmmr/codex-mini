@@ -542,42 +542,14 @@ fn new_chat_keeps_worker_and_routes_background_questions_and_completion() {
 }
 
 #[test]
-fn switching_projects_restores_the_original_live_connection() {
-    let mut app = live_worker();
-    let first_project = app.settings.active_project.unwrap();
-    let first_pid = app.backend.as_ref().unwrap().pid();
-    let second_project = app
-        .settings
-        .add_project(
-            "Second project",
-            crate::transport::test_cwd(),
-            "Second instructions",
-        )
-        .unwrap();
-    app.switch_project(second_project);
-    assert_eq!(app.settings.active_project, Some(second_project));
-    assert!(app.sessions[0].busy);
-    pump_until(&mut app, |app| app.ready);
-    app.prompt = "second project draft".into();
-    app.switch_project(first_project);
-    assert_eq!(app.backend.as_ref().unwrap().pid(), first_pid);
-    assert!(app.busy);
-    app.switch_project(second_project);
-    assert_eq!(app.prompt, "second project draft");
-    assert!(
-        app.sessions
-            .iter()
-            .any(|s| s.project_id == Some(first_project) && s.busy)
-    );
-}
-
-#[test]
-fn pending_thread_start_can_complete_after_navigating_away() {
+fn switching_projects_during_thread_start_preserves_worker_and_drafts() {
     let mut app = chat_fixture();
     app.binary = format!("{}/tests/mock_codex.py", env!("CARGO_MANIFEST_DIR"));
     app.settings.cwd = crate::transport::test_cwd().into();
     app.settings.projects[0].cwd = crate::transport::test_cwd().into();
     app.backend = Some(Backend::start(&app.binary, crate::transport::test_cwd(), || {}).unwrap());
+    let first_project = app.settings.active_project.unwrap();
+    let first_pid = app.backend.as_ref().unwrap().pid();
     app.ready = true;
     app.prompt = "hold".into();
     app.submit();
@@ -606,6 +578,18 @@ fn pending_thread_start_can_complete_after_navigating_away() {
             .any(|r| r.id == "mock-thread" && r.project_id == app.sessions[0].project_id)
     );
     assert!(!app.deferred_save);
+    pump_until(&mut app, |app| app.ready);
+    app.prompt = "second project draft".into();
+    app.switch_project(first_project);
+    assert_eq!(app.backend.as_ref().unwrap().pid(), first_pid);
+    assert!(app.busy);
+    app.switch_project(second);
+    assert_eq!(app.prompt, "second project draft");
+    assert!(
+        app.sessions
+            .iter()
+            .any(|s| s.project_id == Some(first_project) && s.busy)
+    );
 }
 
 #[test]
@@ -657,4 +641,24 @@ fn approval_preview_shows_scope_and_flags_truncated_content() {
         )
         .1
     );
+}
+
+#[test]
+fn removing_last_project_keeps_folder_and_does_not_recreate_it_on_startup() {
+    let mut app = chat_fixture();
+    let id = app.settings.active_project.unwrap();
+    let cwd = app.settings.cwd.clone();
+    app.sessions.push(Session {
+        project_id: Some(id),
+        busy: true,
+        ..Default::default()
+    });
+    assert!(!app.remove_project(id));
+    app.sessions[0].busy = false;
+    assert!(app.remove_project(id));
+    assert!(app.sessions.is_empty());
+    assert!(std::path::Path::new(&cwd).is_dir());
+    app.settings.prepare_projects();
+    assert!(app.settings.projects.is_empty());
+    assert!(app.settings.active_project.is_none());
 }
