@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0 — 2026-11-30
+
+- Add Windows Setup, macOS DMG and Debian installers alongside portable archives.
+- Reopen the existing workspace when launching Mini again from the tray or menu bar.
+- Find the Windows Store Codex CLI after updates. Choose project folders with
+  a native dialog and remove projects from the sidebar without deleting files.
+- Move model selection next to Send, simplify global settings, and clip text
+  correctly when editing long documents with the software renderer.
+
 ## 1.0.0 — 2026-11-29
 
 - Fix unintended spaces and scrambled Hangul on X11/Fcitx by coalescing IME
