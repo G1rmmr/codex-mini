@@ -70,18 +70,18 @@ declare_class!(
         // Codex Mini: Finder delivers a reopen event to an already running bundle.
         #[method(applicationShouldHandleReopen:hasVisibleWindows:)]
         fn handle_reopen(&self, app: &NSApplication, visible: bool) -> bool {
-            if !visible {
-                for window in app.windows() {
-                    if unsafe { window.canBecomeMainWindow() } {
-                        if window.isMiniaturized() {
-                            unsafe { window.deminiaturize(None) };
-                        }
-                        window.makeKeyAndOrderFront(None);
-                        return false;
-                    }
+            let hidden_window = (!visible)
+                .then(|| app.windows().into_iter().find(|w| unsafe { w.canBecomeMainWindow() }))
+                .flatten();
+            if let Some(window) = hidden_window {
+                if window.isMiniaturized() {
+                    unsafe { window.deminiaturize(None) };
                 }
+                window.makeKeyAndOrderFront(None);
+                false
+            } else {
+                true
             }
-            true
         }
 
         #[method(applicationWillTerminate:)]

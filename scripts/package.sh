@@ -94,7 +94,7 @@ Architecture: $(dpkg --print-architecture)
 Maintainer: G1rmmr <noreply@users.noreply.github.com>
 Section: devel
 Priority: optional
-Depends: ${deps#shlibs:Depends=}, libxkbcommon0, libx11-6, libwayland-client0
+Depends: ${deps#shlibs:Depends=}, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libwayland-client0
 Description: Native desktop client for the Codex CLI
 CONTROL
     dpkg-deb --root-owner-group --build "$deb" "dist/$name.deb"
