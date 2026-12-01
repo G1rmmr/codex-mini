@@ -1,5 +1,5 @@
-Codex Mini — selected B code-knot icon
+# Codex Mini icon
 
-Generated using the built-in image_gen tool from the user-selected B concept. Prompt: preserve the two black interlocking angular ribbon loops and opposing-chevron negative space; a single centered icon on clean warm ivory, no labels, shadow or debris. Final export uses an opaque ivory square to avoid generated transparency artifacts.
+The opaque square master is codex-mini-source.png (1254 × 1254). The two white interlocking ribbons are centered by their silhouette bounds on a black background. Edge pixels are antialiased.
 
-Source: codex-mini-source.png. Launcher: codex-mini.png (256px). Window: codex-mini-64.rgba (64 × 64 RGBA8, 16 KiB), embedded once at startup. Exports use ffmpeg Lanczos scaling; no runtime decoding dependencies added.
+Linux uses codex-mini.png (256 × 256). The window and tray use codex-mini-64.rgba (64 × 64 RGBA8). macOS packaging derives its ICNS from the master. Windows Setup uses codex-mini.ico, and the executable links the same icon as resource 1 for Explorer and shortcuts. After updating the ICO, run `rc /fo codex-mini.res codex-mini.rc` from this directory using the Windows SDK resource compiler.

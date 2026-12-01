@@ -1,4 +1,5 @@
 [Setup]
+SetupIconFile=..\assets\codex-mini.ico
 AppId=io.github.G1rmmr.codex-mini
 AppName=Codex Mini
 AppVersion={#AppVersion}
