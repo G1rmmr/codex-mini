@@ -45,6 +45,13 @@ one channel level of rounding at clipped rounded edges. The unpatched renderer
 loses thousands of text pixels on this test. Set `CODEX_MINI_SCROLL_REVIEW_DIR`
 to an existing directory to also save four representative PNGs for review.
 
+## Runtime renderer selection
+
+`iced_renderer/` is the crates.io 0.14.0 source (MIT). Codex Mini supplies its
+startup preference to the fallback compositor and reads the selected backend
+and adapter for Settings. An explicit `ICED_BACKEND` still takes precedence
+over the app preference. The original license is in `iced_renderer/LICENSE`.
+
 ## X11 forwarded key ordering
 
 Codex Mini also changes `winit/src/platform_impl/linux/x11/mod.rs`,

@@ -113,10 +113,10 @@ jobs:
       - name: Build Windows
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./scripts/build.ps1
+        run: ./scripts/build.ps1 -Gpu
       - name: Build Linux / macOS
         if: runner.os != 'Windows'
-        run: ./scripts/build.sh
+        run: ./scripts/build.sh --features gpu
       - name: Check release binary privacy
         shell: bash
         run: |
@@ -136,6 +136,8 @@ jobs:
           PYTHON
       - name: Render Linux UI with the software renderer
         if: runner.os == 'Linux'
+        env:
+          ICED_BACKEND: tiny-skia
         run: |
           timeout 30s xvfb-run -a ./dist/codex-mini --ui-smoke dist/ui-dark.png
           timeout 30s xvfb-run -a ./dist/codex-mini --ui-smoke dist/ui-light-compact.png --light --compact
@@ -146,6 +148,8 @@ jobs:
           timeout 30s xvfb-run -a ./dist/codex-mini --ui-smoke dist/ui-usage.png --usage
       - name: Render Windows / macOS UI with the software renderer
         if: runner.os != 'Linux'
+        env:
+          ICED_BACKEND: tiny-skia
         shell: bash
         run: |
           python - <<'PYTHON'

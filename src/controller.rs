@@ -10,6 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(super) const MAX_PROMPT_BYTES: usize = 128 * 1024;
+pub(super) const PROMPT_TOO_LONG: &str = "메시지는 128 KiB 이하로 입력하세요.";
+
 #[derive(Clone)]
 pub(super) struct QueuedJob {
     pub order: u64,
@@ -238,45 +241,57 @@ impl MiniApp {
             return;
         }
         let active = self.queued_job.as_ref().map(|j| (j.order, None));
-        let next = self
+        let mut queued: Vec<_> = self
             .sessions
             .iter()
             .enumerate()
             .filter_map(|(i, s)| s.queued_job.as_ref().map(|j| (j.order, Some(i))))
             .chain(active)
-            .min_by_key(|(order, _)| *order);
-        let Some((_, index)) = next else {
-            return;
-        };
-        if let Some(index) = index {
-            let mut session = self.sessions.remove(index);
-            session.swap(self);
-            self.run_queued();
-            session.swap(self);
-            self.sessions.insert(index, session);
-        } else {
-            self.run_queued();
+            .collect();
+        queued.sort_unstable_by_key(|(order, _)| *order);
+        for (_, index) in queued {
+            let progressing = if let Some(index) = index {
+                let mut session = self.sessions.remove(index);
+                session.swap(self);
+                self.background_processing = true;
+                let progressing = self.run_queued();
+                self.background_processing = false;
+                session.swap(self);
+                self.sessions.insert(index, session);
+                progressing
+            } else {
+                self.run_queued()
+            };
+            if progressing {
+                break;
+            }
         }
     }
 
-    fn run_queued(&mut self) {
-        if self.busy || self.loading || self.compacting || !self.approvals.is_empty() {
-            return;
+    fn run_queued(&mut self) -> bool {
+        if self.busy
+            || self.loading
+            || self.compacting
+            || self.needs_auth
+            || !self.approvals.is_empty()
+        {
+            return false;
         }
         if !self.ready {
-            if self.error.is_some() {
-                return;
+            if self.error.is_none() {
+                self.connect(&self.ui_context.clone());
             }
-            self.connect(&self.ui_context.clone());
-            return;
+            return self.loading;
         }
         let Some(job) = self.queued_job.take() else {
-            return;
+            return false;
         };
         let draft = std::mem::replace(&mut self.prompt, job.prompt);
+        let composing_draft = std::mem::take(&mut self.prompt_composing);
         self.settings.model = job.model;
         self.settings.effort = job.effort;
         self.submit();
+        self.prompt_composing = composing_draft;
         // Keep a failed job's text recoverable instead of losing a newer draft.
         if !self.busy
             && !self.loading
@@ -290,6 +305,7 @@ impl MiniApp {
         if !draft.is_empty() {
             self.prompt = draft;
         }
+        self.busy || self.loading
     }
 
     pub(super) fn older_history(&mut self) {
@@ -354,7 +370,7 @@ impl MiniApp {
             journal,
             usage_error: None,
             active_efficiency: Default::default(),
-            rtk_path: crate::efficiency::bundled_rtk(),
+            rtk_path: crate::efficiency::find_rtk(),
             local_skills: Vec::new(),
             mcp_draft: String::new(),
             delete_chat: None,
@@ -528,7 +544,7 @@ impl MiniApp {
         self.busy = false;
         self.turn_id = None;
         self.thread_id = None;
-        self.queued_prompt = None;
+        self.restore_queued_prompt();
         self.account.clear();
         self.rate_limits = Default::default();
         self.needs_auth = false;
@@ -557,8 +573,14 @@ impl MiniApp {
         {
             return;
         }
-        // Keep the chat and draft in memory, but release the inactive project's process.
+        self.release_connection();
+    }
+
+    // Keep the chat and draft in memory while releasing the old process.
+    fn release_connection(&mut self) {
         self.backend.take();
+        self.pending.clear();
+        self.history_loading = false;
         self.ready = false;
         self.auto_accept = false;
         self.account.clear();
@@ -567,6 +589,15 @@ impl MiniApp {
         self.login_id = None;
         self.auth_url = None;
         self.status = "연결 종료 · Codex 프로세스 해제".into();
+    }
+
+    fn change_session_cwd(&mut self, cwd: &str) {
+        self.release_connection();
+        self.settings.cwd = cwd.to_owned();
+        if let Some(recent) = &mut self.resume_after_connect {
+            recent.cwd.clone_from(&self.settings.cwd);
+        }
+        self.error = None;
     }
 
     pub(super) fn park_conversation(&mut self) -> bool {
@@ -655,8 +686,8 @@ impl MiniApp {
         if !self.can_send() || self.prompt_composing || self.prompt.trim().is_empty() {
             return;
         }
-        if self.prompt.len() > 128 * 1024 {
-            self.error = Some("메시지는 128 KiB 이하로 입력하세요.".into());
+        if self.prompt.len() > MAX_PROMPT_BYTES {
+            self.error = Some(PROMPT_TOO_LONG.into());
             return;
         }
         if self.queued_job.is_some() {
@@ -713,8 +744,31 @@ impl MiniApp {
         }
     }
 
+    fn recover_prompt(&mut self, prompt: String, label: &str) {
+        if self.prompt.is_empty() {
+            self.prompt = prompt;
+        } else if self.prompt != prompt && !prompt.is_empty() {
+            self.note(label, &prompt);
+        }
+    }
+
+    fn restore_queued_prompt(&mut self) {
+        if let Some(prompt) = self.queued_prompt.take() {
+            self.recover_prompt(prompt, "전송 실패");
+        }
+    }
+
+    fn failed_thread_preparation(&mut self, resume: bool) {
+        self.loading = false;
+        self.restore_queued_prompt();
+        if resume && let Some(job) = self.queued_job.take() {
+            self.recover_prompt(job.prompt, "전송 실패");
+        }
+    }
+
     pub(super) fn start_turn(&mut self, prompt: String) {
         let Some(thread) = self.thread_id.clone() else {
+            self.recover_prompt(prompt, "전송 실패");
             return;
         };
         let local_id = self.user_message_id();
@@ -751,6 +805,8 @@ impl MiniApp {
                 recent.efficiency = self.active_efficiency.clone();
             }
             self.save();
+        } else {
+            self.recover_prompt(prompt, "전송 실패");
         }
     }
 
@@ -762,6 +818,65 @@ impl MiniApp {
         {
             params["developerInstructions"] = project.instructions.clone().into();
         }
+    }
+
+    pub(super) fn update_project(&mut self, project: Project) -> Result<(), String> {
+        let id = Some(project.id);
+        let index = self
+            .settings
+            .projects
+            .iter()
+            .position(|existing| Some(existing.id) == id)
+            .ok_or("프로젝트를 선택하세요.")?;
+        if self.settings.projects[index].cwd == project.cwd {
+            self.settings.projects[index] = project;
+            return Ok(());
+        }
+
+        let current_project = self.settings.active_project == id;
+        if (current_project
+            && (self.busy
+                || self.loading
+                || self.compacting
+                || self.queued_job.is_some()
+                || self.queued_prompt.is_some()
+                || !self.approvals.is_empty()))
+            || self.sessions.iter().any(|session| {
+                session.project_id == id
+                    && (session.busy
+                        || session.loading
+                        || session.compacting
+                        || session.queued_job.is_some()
+                        || session.queued_prompt.is_some()
+                        || !session.approvals.is_empty())
+            })
+        {
+            return Err("이 프로젝트의 작업이 끝난 뒤 폴더를 변경하세요.".into());
+        }
+
+        let cwd = project.cwd.clone();
+        self.settings.projects[index] = project;
+        for recent in self
+            .settings
+            .recent
+            .iter_mut()
+            .filter(|r| r.project_id == id)
+        {
+            recent.cwd.clone_from(&cwd);
+        }
+        let mut sessions = std::mem::take(&mut self.sessions);
+        for session in sessions.iter_mut().filter(|s| s.project_id == id) {
+            session.swap(self);
+            self.change_session_cwd(&cwd);
+            session.swap(self);
+        }
+        self.sessions = sessions;
+        if current_project {
+            self.local_skills.clear();
+            self.change_session_cwd(&cwd);
+            self.connect(&self.ui_context.clone());
+        }
+        Ok(())
     }
 
     pub(super) fn remove_project(&mut self, id: u64) -> bool {
@@ -846,19 +961,25 @@ impl MiniApp {
             self.activate_session(index);
             return;
         }
-        if self.backend.is_none() || (!self.ready && self.thread_id.is_none()) {
+        if self.queued_job.is_none()
+            && (self.backend.is_none() || (!self.ready && self.thread_id.is_none()))
+        {
             self.resume_after_connect = Some(recent);
             self.connect(&self.ui_context.clone());
             return;
         }
         // A fresh backend must finish its handshake before resuming a disk-only chat.
-        if self.busy || self.loading || !self.approvals.is_empty() {
+        if self.busy || self.loading || self.queued_job.is_some() || !self.approvals.is_empty() {
             self.park_conversation();
             self.connect(&self.ui_context.clone());
             self.resume_after_connect = Some(recent);
             return;
         }
         self.new_chat();
+        self.resume_on_connection(recent);
+    }
+
+    fn resume_on_connection(&mut self, recent: Recent) {
         self.settings.model = recent.model.clone();
         self.settings.effort = recent.effort.clone();
         self.active_efficiency = recent.efficiency.clone();
@@ -881,7 +1002,8 @@ impl MiniApp {
         let Some(id) = self.thread_id.clone() else {
             return;
         };
-        if self.running_count() >= self.settings.max_concurrent_tasks {
+        if self.background_processing || self.running_count() >= self.settings.max_concurrent_tasks
+        {
             self.compact_due = true;
             self.status = "압축 대기".into();
             return;
@@ -913,9 +1035,11 @@ impl MiniApp {
     pub(super) fn move_chat(&mut self, id: &str, project_id: u64) {
         if self.busy
             || self.loading
+            || (self.thread_id.as_deref() == Some(id) && self.queued_job.is_some())
             || self.sessions.iter().any(|s| {
-                s.thread_id.as_deref() == Some(id)
-                    && (s.busy || s.loading || !s.approvals.is_empty())
+                (s.thread_id.as_deref() == Some(id)
+                    || s.resume_after_connect.as_ref().is_some_and(|r| r.id == id))
+                    && (s.busy || s.loading || s.queued_job.is_some() || !s.approvals.is_empty())
             })
         {
             return;
@@ -954,6 +1078,14 @@ impl MiniApp {
             return;
         };
         if let Some(error) = message.get("error") {
+            if let Pending::PrepareThread { params, resume } = &pending
+                && self.active_efficiency.disabled_skills.is_empty()
+            {
+                // RTK is optional. Without inherited configuration, leave the
+                // backend's existing hooks alone and start without Mini's hook.
+                self.finish_thread_preparation(params.clone(), *resume, None);
+                return;
+            }
             if matches!(pending, Pending::RateLimits) {
                 self.rate_limits.error = Some(clipped(&error.to_string(), 500));
                 return;
@@ -972,12 +1104,11 @@ impl MiniApp {
                     self.busy = false;
                     self.compact_due = false;
                 }
-                Pending::Start
-                | Pending::Resume
-                | Pending::History { .. }
-                | Pending::PrepareThread { .. } => {
+                Pending::Start => self.failed_thread_preparation(false),
+                Pending::Resume => self.failed_thread_preparation(true),
+                Pending::PrepareThread { resume, .. } => self.failed_thread_preparation(resume),
+                Pending::History { .. } => {
                     self.loading = false;
-                    self.queued_prompt = None;
                     self.history_loading = false;
                 }
                 Pending::Turn => {
@@ -987,17 +1118,12 @@ impl MiniApp {
                     if let Some(id) = self.submitted_message_id.take() {
                         self.transcript.messages.retain(|m| m.id != id);
                     }
-                    if self.prompt.is_empty() {
-                        self.prompt = self.submitted_prompt.clone();
-                    }
+                    let prompt = std::mem::take(&mut self.submitted_prompt);
+                    self.recover_prompt(prompt, "전송 실패");
                 }
                 Pending::Steer { local_id, prompt } => {
                     self.transcript.messages.retain(|m| m.id != local_id);
-                    if self.prompt.is_empty() {
-                        self.prompt = prompt;
-                    } else {
-                        self.note("추가 메시지 전송 실패 · 다시 보내세요", &prompt);
-                    }
+                    self.recover_prompt(prompt, "추가 메시지 전송 실패 · 다시 보내세요");
                 }
                 _ => {}
             }
@@ -1019,10 +1145,8 @@ impl MiniApp {
                 self.status = "대화를 삭제했습니다.".into();
             }
             Pending::PrepareThread { params, resume } => {
-                if !self.start_thread(params, resume, &result["config"]) {
-                    self.loading = false;
-                    self.queued_prompt = None;
-                }
+                let inherited = result.get("config").filter(|config| config.is_object());
+                self.finish_thread_preparation(params, resume, inherited);
             }
             Pending::LocalSkills => {
                 self.local_skills = result["data"]
@@ -1119,7 +1243,7 @@ impl MiniApp {
                 let thread = string(&result["thread"], "id").to_owned();
                 if thread.is_empty() {
                     self.error = Some("Codex가 대화 ID를 반환하지 않았습니다.".into());
-                    self.queued_prompt = None;
+                    self.failed_thread_preparation(matches!(pending, Pending::Resume));
                     return;
                 }
                 self.meter
@@ -1455,58 +1579,54 @@ impl MiniApp {
     }
 
     pub(super) fn prepare_thread(&mut self, params: Value, resume: bool) -> bool {
-        if self.active_efficiency.rtk || !self.active_efficiency.disabled_skills.is_empty() {
+        if self.active_efficiency.uses_rtk(self.rtk_path.as_deref())
+            || !self.active_efficiency.disabled_skills.is_empty()
+        {
             self.rpc(
                 "config/read",
                 json!({"cwd":self.settings.cwd,"includeLayers":false}),
                 Pending::PrepareThread { params, resume },
             )
         } else {
-            self.start_thread(params, resume, &json!({}))
+            self.start_thread(params, resume, None)
         }
     }
 
-    pub(super) fn start_thread(
+    fn finish_thread_preparation(
         &mut self,
-        mut params: Value,
+        params: Value,
         resume: bool,
-        inherited: &Value,
-    ) -> bool {
-        let config = std::env::current_exe()
-            .map_err(|e| e.to_string())
-            .and_then(|exe| {
-                self.active_efficiency
-                    .config(&exe, self.rtk_path.as_deref(), inherited)
-            });
-        match config {
-            Ok(mut config) => {
-                let effort = self.effective_effort();
-                if !effort.is_empty() {
-                    config["model_reasoning_effort"] = effort.into();
-                } else if let Some(fields) = config.as_object_mut() {
-                    fields.remove("model_reasoning_effort");
-                }
-                if config.as_object().is_some_and(|c| !c.is_empty()) {
-                    params["config"] = config;
-                }
-                self.rpc(
-                    if resume {
-                        "thread/resume"
-                    } else {
-                        "thread/start"
-                    },
-                    params,
-                    if resume {
-                        Pending::Resume
-                    } else {
-                        Pending::Start
-                    },
-                )
-            }
-            Err(error) => {
-                self.error = Some(error);
-                false
-            }
+        inherited: Option<&Value>,
+    ) {
+        if inherited.is_none() && !self.active_efficiency.disabled_skills.is_empty() {
+            self.error = Some("Codex 설정을 읽지 못했습니다. 다시 시도하세요.".into());
+        } else if self.start_thread(params, resume, inherited) {
+            return;
+        }
+        self.failed_thread_preparation(resume);
+    }
+
+    fn start_thread(&mut self, mut params: Value, resume: bool, inherited: Option<&Value>) -> bool {
+        let exe = std::env::current_exe().ok();
+        let empty = json!({});
+        let mut config = self.active_efficiency.config(
+            exe.as_deref(),
+            inherited.and(self.rtk_path.as_deref()),
+            inherited.unwrap_or(&empty),
+        );
+        let effort = self.effective_effort();
+        if !effort.is_empty() {
+            config["model_reasoning_effort"] = effort.into();
+        } else if let Some(fields) = config.as_object_mut() {
+            fields.remove("model_reasoning_effort");
+        }
+        if config.as_object().is_some_and(|c| !c.is_empty()) {
+            params["config"] = config;
+        }
+        if resume {
+            self.rpc("thread/resume", params, Pending::Resume)
+        } else {
+            self.rpc("thread/start", params, Pending::Start)
         }
     }
 
@@ -1591,8 +1711,9 @@ impl MiniApp {
         if self.ready
             && !self.loading
             && let Some(recent) = self.resume_after_connect.take()
+            && recent.project_id == self.settings.active_project
         {
-            self.resume(recent);
+            self.resume_on_connection(recent);
         }
     }
 
@@ -1619,8 +1740,6 @@ impl MiniApp {
         for session in &mut sessions {
             session.swap(self);
             self.drain_backend(ctx);
-            // Cached conversations retain text and drafts, not idle CLI processes.
-            self.suspend_idle_connection();
             session.swap(self);
         }
         self.background_processing = false;
@@ -1641,18 +1760,18 @@ impl MiniApp {
             }
             self.discarded_threads.clear();
         }
-        // Keep idle cached conversations bounded; running work is never evicted.
+        // Keep idle cached conversations bounded and preserve outstanding jobs.
         while self.sessions.len() > 20 {
             let Some(index) = self.sessions.iter().position(|s| {
-                !s.busy && !s.loading && s.approvals.is_empty() && s.pending.is_empty()
+                !s.busy
+                    && !s.loading
+                    && s.queued_job.is_none()
+                    && s.approvals.is_empty()
+                    && s.pending.is_empty()
             }) else {
                 break;
             };
             self.sessions.remove(index);
-        }
-        if self.deferred_save {
-            self.deferred_save = false;
-            self.save();
         }
         self.global.poll();
         if self.running_count() < self.settings.max_concurrent_tasks {
@@ -1671,6 +1790,18 @@ impl MiniApp {
             }
         }
         self.schedule_next();
+        // A newly ready connection must reach the scheduler before idle cleanup.
+        let mut sessions = std::mem::take(&mut self.sessions);
+        for session in &mut sessions {
+            session.swap(self);
+            self.suspend_idle_connection();
+            session.swap(self);
+        }
+        self.sessions = sessions;
+        if self.deferred_save {
+            self.deferred_save = false;
+            self.save();
+        }
         self.desktop.update(self.settings.language, &self.status);
     }
 }

@@ -20,7 +20,7 @@ license texts and a copy of the font license. Keep these with redistributed apps
 ## Vendored source
 
 Patched winit 0.30.13 retains its Apache-2.0 license. Patched iced_tiny_skia 0.14.1
-retains its Iced MIT copyright and license. [Patch provenance](vendor/README.md).
+and iced_renderer 0.14.0 retain their Iced MIT copyright and license. [Patch provenance](vendor/README.md).
 Modified Apache files identify the Codex Mini changes in their headers.
 
 The documentation-only `vendor/winit/docs/res/keyboard_*.svg` images are

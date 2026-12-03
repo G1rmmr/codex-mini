@@ -8,6 +8,7 @@ use std::{
 };
 
 const MAX_LINE: usize = 8 * 1024 * 1024;
+const MAX_DIAGNOSTIC_LINE: usize = 64 * 1024;
 
 #[derive(Debug)]
 pub enum Event {
@@ -153,7 +154,7 @@ impl Backend {
         });
         thread::spawn(move || {
             let mut reader = BufReader::new(stderr);
-            while let Ok(Some(line)) = read_line(&mut reader, 64 * 1024) {
+            while let Ok(Some(line)) = read_diagnostic(&mut reader, MAX_DIAGNOSTIC_LINE) {
                 // Diagnostics may be dropped under load; protocol messages may not.
                 if events.try_send(Event::Diagnostic(line)).is_ok() {
                     wake();
@@ -265,6 +266,26 @@ fn read_line(reader: &mut impl BufRead, limit: usize) -> io::Result<Option<Strin
         return Err(io::Error::other("protocol line exceeds memory limit"));
     }
     String::from_utf8(bytes).map(Some).map_err(io::Error::other)
+}
+
+fn read_diagnostic(reader: &mut impl BufRead, limit: usize) -> io::Result<Option<String>> {
+    let mut bytes = Vec::new();
+    reader
+        .take((limit + 1) as u64)
+        .read_until(b'\n', &mut bytes)?;
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    let truncated = bytes.len() > limit && bytes.last() != Some(&b'\n');
+    if truncated {
+        reader.skip_until(b'\n')?;
+        bytes.truncate(limit);
+    }
+    let mut line = String::from_utf8_lossy(&bytes).into_owned();
+    if truncated {
+        line.push('…');
+    }
+    Ok(Some(line))
 }
 
 #[cfg(test)]

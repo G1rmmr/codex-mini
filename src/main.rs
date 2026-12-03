@@ -42,6 +42,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if std::env::args().any(|a| a == "--zoom-150") {
             settings.zoom_percent = 150;
         }
+        if std::env::args().any(|a| a == "--gpu") {
+            settings.gpu_acceleration = true;
+        }
         return ui::run(settings, "unused".into(), Some(output.into()), None);
     }
     let mut settings = state::Settings::load();

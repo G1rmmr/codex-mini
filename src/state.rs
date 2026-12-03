@@ -1,10 +1,15 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::VecDeque, path::PathBuf};
+use std::{
+    collections::VecDeque,
+    io::{self, Read},
+    path::{Path, PathBuf},
+};
 
 pub const MAX_BODY: usize = 64 * 1024;
 const MAX_TRANSCRIPT: usize = 2 * 1024 * 1024;
 const MAX_MESSAGES: usize = 160;
+const MAX_SETTINGS_BYTES: usize = 4 * 1024 * 1024;
 
 pub fn clipped(text: &str, max: usize) -> String {
     if text.len() <= max {
@@ -179,6 +184,7 @@ pub struct Settings {
     pub language: crate::i18n::Language,
     pub theme: crate::preferences::Theme,
     pub zoom_percent: u16,
+    pub gpu_acceleration: bool,
     pub sidebar_visible: bool,
     pub sidebar_width: u16,
     pub notifications: bool,
@@ -191,6 +197,41 @@ pub struct Settings {
     pub active_project: Option<u64>,
     pub next_project_id: u64,
     pub codex_binary: String,
+    #[serde(skip)]
+    pub(crate) load_error: Option<SettingsLoadError>,
+}
+
+#[derive(Clone)]
+pub(crate) enum SettingsLoadError {
+    Read(String),
+    Invalid(String),
+    TooLarge,
+}
+
+impl SettingsLoadError {
+    fn message(&self, language: crate::i18n::Language) -> String {
+        use crate::i18n::Language;
+        match (language, self) {
+            (Language::Korean, Self::Read(error)) => {
+                format!("기존 설정을 읽지 못했습니다. 원본을 보존했습니다. ({error})")
+            }
+            (Language::English, Self::Read(error)) => format!(
+                "Could not read the existing settings. The original file was preserved. ({error})"
+            ),
+            (Language::Korean, Self::Invalid(error)) => {
+                format!("기존 설정 형식이 올바르지 않습니다. 원본을 보존했습니다. ({error})")
+            }
+            (Language::English, Self::Invalid(error)) => format!(
+                "The existing settings format is invalid. The original file was preserved. ({error})"
+            ),
+            (Language::Korean, Self::TooLarge) => {
+                "기존 설정이 4 MiB를 초과합니다. 원본을 보존했습니다.".into()
+            }
+            (Language::English, Self::TooLarge) => {
+                "The existing settings exceed 4 MiB. The original file was preserved.".into()
+            }
+        }
+    }
 }
 
 impl Default for Settings {
@@ -199,6 +240,7 @@ impl Default for Settings {
             language: Default::default(),
             theme: Default::default(),
             zoom_percent: 100,
+            gpu_acceleration: false,
             sidebar_visible: true,
             sidebar_width: 244,
             notifications: true,
@@ -214,6 +256,7 @@ impl Default for Settings {
             active_project: None,
             next_project_id: 1,
             codex_binary: String::new(),
+            load_error: None,
         }
     }
 }
@@ -294,11 +337,13 @@ impl Settings {
         crate::platform::settings_dir().map(|p| p.join("settings.json"))
     }
     pub fn load() -> Self {
-        let mut settings: Self = Self::path()
-            .and_then(|p| std::fs::read(p).ok())
-            .filter(|b| b.len() < 4 * 1024 * 1024)
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        Self::path().map_or_else(Self::default, |path| Self::load_from(&path))
+    }
+    fn load_from(path: &Path) -> Self {
+        let mut settings = read_settings(path).unwrap_or_else(|error| Self {
+            load_error: Some(error),
+            ..Self::default()
+        });
         settings.zoom_percent = settings.zoom_percent.clamp(75, 200);
         settings.sidebar_width = settings.sidebar_width.clamp(200, 340);
         settings
@@ -306,8 +351,30 @@ impl Settings {
     #[cfg(not(test))]
     pub fn save(&self) -> Result<(), String> {
         let path = Self::path().ok_or("설정 저장 경로가 없습니다.")?;
+        self.save_to(&path)
+    }
+    fn save_to(&self, path: &Path) -> Result<(), String> {
+        use crate::i18n::Language;
+        if let Some(error) = &self.load_error {
+            return Err(error.message(self.language));
+        }
         let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
-        write_settings(&path, &bytes).map_err(|e| e.to_string())
+        if bytes.len() > MAX_SETTINGS_BYTES {
+            return Err(match self.language {
+                Language::Korean => "설정이 4 MiB를 초과합니다.".into(),
+                Language::English => "Settings exceed 4 MiB.".into(),
+            });
+        }
+        if path
+            .metadata()
+            .is_ok_and(|metadata| metadata.permissions().readonly())
+        {
+            return Err(match self.language {
+                Language::Korean => "기존 설정 파일이 읽기 전용입니다.".into(),
+                Language::English => "The existing settings file is read-only.".into(),
+            });
+        }
+        write_settings(path, &bytes).map_err(|e| e.to_string())
     }
     pub fn remember(&mut self, id: &str, title: &str) {
         self.recent.retain(|r| r.id != id);
@@ -339,7 +406,38 @@ impl Settings {
     }
 }
 
-fn write_settings(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+fn read_settings(path: &Path) -> Result<Settings, SettingsLoadError> {
+    // A missing file is a fresh installation. A dangling symlink is an unreadable file.
+    match path.symlink_metadata() {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Settings::default()),
+        Err(error) => return Err(SettingsLoadError::Read(error.to_string())),
+        Ok(_) => {}
+    }
+    let metadata = path
+        .metadata()
+        .map_err(|error| SettingsLoadError::Read(error.to_string()))?;
+    if !metadata.is_file() {
+        return Err(SettingsLoadError::Read(
+            "settings.json is not a regular file".into(),
+        ));
+    }
+    if metadata.len() > MAX_SETTINGS_BYTES as u64 {
+        return Err(SettingsLoadError::TooLarge);
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| {
+            file.take((MAX_SETTINGS_BYTES + 1) as u64)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|error| SettingsLoadError::Read(error.to_string()))?;
+    if bytes.len() > MAX_SETTINGS_BYTES {
+        return Err(SettingsLoadError::TooLarge);
+    }
+    serde_json::from_slice(&bytes).map_err(|error| SettingsLoadError::Invalid(error.to_string()))
+}
+
+fn write_settings(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write;
     let directory = path
         .parent()
@@ -389,16 +487,21 @@ pub fn turn_params(thread: &str, prompt: &str, model: &str, effort: &str) -> Val
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn settings_replace_is_private_and_does_not_leave_temporary_files() {
+
+    fn settings_test_directory() -> PathBuf {
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let directory = std::env::temp_dir().join(format!(
+        std::env::temp_dir().join(format!(
             "mini-private-settings-{}-{nonce}",
             std::process::id()
-        ));
+        ))
+    }
+
+    #[test]
+    fn settings_replace_is_private_and_does_not_leave_temporary_files() {
+        let directory = settings_test_directory();
         let path = directory.join("settings.json");
         write_settings(&path, b"first").unwrap();
         #[cfg(unix)]
@@ -425,6 +528,66 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_dir(&directory).unwrap();
     }
+
+    #[test]
+    fn settings_save_preserves_invalid_and_oversized_originals() {
+        let directory = settings_test_directory();
+        let path = directory.join("settings.json");
+        let mut settings = Settings::load_from(&path);
+        assert!(settings.load_error.is_none());
+        settings.save_to(&path).unwrap();
+        assert!(Settings::load_from(&path).load_error.is_none());
+
+        write_settings(&path, b"{ malformed").unwrap();
+        settings = Settings::load_from(&path);
+        assert!(matches!(
+            settings.load_error,
+            Some(SettingsLoadError::Invalid(_))
+        ));
+        assert!(settings.save_to(&path).unwrap_err().contains("원본을 보존"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"{ malformed");
+
+        let original = vec![b' '; MAX_SETTINGS_BYTES + 1];
+        write_settings(&path, &original).unwrap();
+        settings = Settings::load_from(&path);
+        settings.language = crate::i18n::Language::English;
+        assert!(matches!(
+            settings.load_error,
+            Some(SettingsLoadError::TooLarge)
+        ));
+        assert!(
+            settings
+                .save_to(&path)
+                .unwrap_err()
+                .contains("The original file was preserved")
+        );
+        assert!(std::fs::read(&path).unwrap() == original);
+
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&directory).unwrap();
+    }
+
+    #[test]
+    fn settings_save_preserves_read_only_existing_file() {
+        let directory = settings_test_directory();
+        let path = directory.join("settings.json");
+        write_settings(&path, br#"{"cwd":"old"}"#).unwrap();
+        let permissions = path.metadata().unwrap().permissions();
+        let mut read_only = permissions.clone();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(&path, read_only).unwrap();
+
+        let mut settings = Settings::load_from(&path);
+        assert_eq!(settings.cwd, "old");
+        settings.cwd = "new".into();
+        assert!(settings.save_to(&path).unwrap_err().contains("읽기 전용"));
+        assert_eq!(std::fs::read(&path).unwrap(), br#"{"cwd":"old"}"#);
+
+        std::fs::set_permissions(&path, permissions).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&directory).unwrap();
+    }
+
     #[test]
     fn a_nonzero_exit_code_is_displayed_as_a_failed_command() {
         let mut transcript = Transcript::default();

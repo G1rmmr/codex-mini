@@ -97,4 +97,23 @@ fn bounded_reader_handles_korean_eof_and_oversized_messages() {
     assert_eq!(read_line(&mut input, 20).unwrap().unwrap(), "{\"id\":1}");
     assert!(read_line(&mut input, 20).unwrap().is_none());
     assert!(read_line(&mut io::Cursor::new("12345\n"), 4).is_err());
+    assert!(read_line(&mut io::Cursor::new(b"\xff\n"), 4).is_err());
+}
+
+#[test]
+fn diagnostics_clip_and_continue_past_oversized_and_non_utf8_lines() {
+    let mut input = io::Cursor::new(b"123456789012345\n12345678\n\xffx\nnext\n123456789");
+    for expected in [
+        "12345678…",
+        "12345678\n",
+        "\u{fffd}x\n",
+        "next\n",
+        "12345678…",
+    ] {
+        assert_eq!(
+            read_diagnostic(&mut input, 8).unwrap().as_deref(),
+            Some(expected)
+        );
+    }
+    assert!(read_diagnostic(&mut input, 8).unwrap().is_none());
 }

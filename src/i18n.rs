@@ -123,8 +123,8 @@ const CATALOG: &[(&str, &str)] = &[
         "The current task continues. Select the new project after it finishes.",
     ),
     (
-        "작업이 끝난 뒤 프로젝트를 편집하세요.",
-        "Edit the project after the current task finishes.",
+        "이 프로젝트의 작업이 끝난 뒤 폴더를 변경하세요.",
+        "Change the folder after this project's work finishes.",
     ),
     (
         "추가 메시지 전송 실패 · 다시 보내세요",
@@ -370,6 +370,10 @@ const CATALOG: &[(&str, &str)] = &[
     ("명령 출력 필터 확인", "Command output filter check"),
     ("연결 전 · 대기 중", "Offline · idle"),
     ("Codex에 먼저 연결하세요.", "Connect to Codex first."),
+    (
+        "Codex 설정을 읽지 못했습니다. 다시 시도하세요.",
+        "Could not read Codex settings. Try again.",
+    ),
     ("설정 저장 실패: {e}", "Could not save settings: {e}"),
     (
         "존재하는 작업 폴더의 경로를 입력하세요.",

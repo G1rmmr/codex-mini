@@ -120,6 +120,47 @@ fn serial_queue_waits_for_background_turn_and_preserves_a_new_draft() {
 }
 
 #[test]
+fn unreachable_first_queued_project_does_not_block_later_work() {
+    let mut app = chat_fixture();
+    app.connect(&Wake::default());
+    pump_until(&mut app, |a| a.ready);
+    app.queued_job = Some(QueuedJob {
+        order: 2,
+        prompt: "hold".into(),
+        model: "mock-model".into(),
+        effort: "low".into(),
+    });
+    app.sessions.push(Session {
+        cwd: concat!(env!("CARGO_MANIFEST_DIR"), "/tests/mock_codex.py").into(),
+        queued_job: Some(QueuedJob {
+            order: 1,
+            prompt: "unreachable project".into(),
+            model: "mock-model".into(),
+            effort: "low".into(),
+        }),
+        ..Default::default()
+    });
+    app.sessions.push(Session {
+        cwd: crate::transport::test_cwd().into(),
+        queued_job: Some(QueuedJob {
+            order: 3,
+            prompt: "later job".into(),
+            model: "mock-model".into(),
+            effort: "low".into(),
+        }),
+        ..Default::default()
+    });
+
+    pump_until(&mut app, |a| a.busy && a.turn_id.is_some());
+
+    assert_eq!(app.running_count(), 1);
+    assert!(app.queued_job.is_none());
+    assert!(app.sessions[0].error.is_some());
+    assert_eq!(app.sessions[0].queued_job.as_ref().unwrap().order, 1);
+    assert_eq!(app.sessions[1].queued_job.as_ref().unwrap().order, 3);
+}
+
+#[test]
 fn new_chat_parks_queued_work_and_disconnect_restores_text() {
     let mut app = chat_fixture();
     app.queued_job = Some(QueuedJob {
@@ -580,6 +621,7 @@ fn switching_projects_during_thread_start_preserves_worker_and_drafts() {
     assert!(!app.deferred_save);
     pump_until(&mut app, |app| app.ready);
     app.prompt = "second project draft".into();
+    app.prompt_composing = true;
     app.switch_project(first_project);
     assert_eq!(app.backend.as_ref().unwrap().pid(), first_pid);
     assert!(app.busy);
@@ -590,6 +632,83 @@ fn switching_projects_during_thread_start_preserves_worker_and_drafts() {
             .iter()
             .any(|s| s.project_id == Some(first_project) && s.busy)
     );
+}
+
+#[test]
+fn two_projects_run_simultaneously_with_two_task_slots() {
+    let mut app = live_worker();
+    app.settings.max_concurrent_tasks = 2;
+    let first_project = app.settings.active_project;
+    let first_pid = app.backend.as_ref().unwrap().pid();
+    let second_project = app
+        .settings
+        .add_project("Second", env!("CARGO_MANIFEST_DIR"), "")
+        .unwrap();
+    app.switch_project(second_project);
+    pump_until(&mut app, |a| a.ready);
+
+    app.prompt = "hold".into();
+    app.submit();
+    pump_until(&mut app, |a| a.busy && a.turn_id.is_some());
+
+    assert_eq!(app.settings.active_project, Some(second_project));
+    assert_eq!(app.running_count(), 2);
+    assert!(app.queued_job.is_none());
+    assert_ne!(app.backend.as_ref().unwrap().pid(), first_pid);
+    let first = app
+        .sessions
+        .iter()
+        .find(|s| s.project_id == first_project)
+        .unwrap();
+    assert!(first.busy);
+    assert_eq!(first.backend.as_ref().unwrap().pid(), first_pid);
+}
+
+#[test]
+fn parked_project_queue_runs_after_reconnecting_when_a_slot_opens() {
+    let mut app = live_worker();
+    app.settings.max_concurrent_tasks = 1;
+    let first_project = app.settings.active_project.unwrap();
+    let second_project = app
+        .settings
+        .add_project("Second", env!("CARGO_MANIFEST_DIR"), "")
+        .unwrap();
+    app.switch_project(second_project);
+    pump_until(&mut app, |a| a.ready && a.pending.is_empty());
+    app.settings.remember("second-thread", "Second chat");
+    app.resume(app.settings.recent[0].clone());
+    pump_until(&mut app, |a| {
+        a.thread_id.as_deref() == Some("second-thread") && !a.loading && a.pending.is_empty()
+    });
+    app.prompt = "hold".into();
+    app.submit();
+    assert_eq!(app.running_count(), 1);
+    assert!(app.queued_job.is_some());
+    app.prompt = "second project draft".into();
+    app.prompt_composing = true;
+    app.switch_project(first_project);
+    let queued = app.sessions.first().unwrap();
+    assert_eq!(queued.project_id, Some(second_project));
+    assert!(queued.queued_job.is_some() && queued.backend.is_none());
+
+    app.sessions.resize_with(21, Session::default);
+    app.tick_logic(&Wake::default());
+    assert_eq!(app.sessions.len(), 20);
+    assert!(app.sessions[0].queued_job.is_some());
+
+    app.send(json!({"method":"test/finish"}));
+    pump_until(&mut app, |a| {
+        a.sessions[0].busy && a.sessions[0].turn_id.is_some()
+    });
+
+    assert_eq!(app.settings.active_project, Some(first_project));
+    assert!(!app.busy);
+    assert_eq!(app.running_count(), 1);
+    let second = &app.sessions[0];
+    assert_eq!(second.project_id, Some(second_project));
+    assert_eq!(second.thread_id.as_deref(), Some("second-thread"));
+    assert!(second.queued_job.is_none());
+    assert_eq!(second.prompt, "second project draft");
 }
 
 #[test]
@@ -620,6 +739,165 @@ fn disk_chat_resume_waits_for_its_new_backend_handshake() {
 }
 
 #[test]
+fn opening_disk_chat_keeps_current_queued_work_and_waits_for_initialize() {
+    let mut app = live_worker();
+    app.new_chat();
+    pump_until(&mut app, |a| a.ready);
+    app.prompt = "queued new chat".into();
+    app.submit();
+    assert!(app.queued_job.is_some());
+    app.settings.remember("disk-chat", "previous chat");
+
+    app.resume(app.settings.recent[0].clone());
+
+    assert!(app.resume_after_connect.is_some());
+    assert!(
+        app.pending
+            .values()
+            .any(|p| matches!(p, Pending::Initialize))
+    );
+    assert!(!app.pending.values().any(|p| matches!(p, Pending::Resume)));
+    pump_until(&mut app, |a| {
+        a.thread_id.as_deref() == Some("disk-chat") && !a.loading
+    });
+    assert!(!app.busy && app.queued_job.is_none());
+    assert!(app.sessions.iter().any(|s| {
+        s.queued_job
+            .as_ref()
+            .is_some_and(|j| j.prompt == "queued new chat")
+    }));
+}
+
+#[test]
+fn moving_chat_preserves_queued_work_on_the_target_chat_only() {
+    let mut app = chat_fixture();
+    let current_project = app.settings.active_project;
+    let other_project = app
+        .settings
+        .add_project("Other", env!("CARGO_MANIFEST_DIR"), "")
+        .unwrap();
+    app.settings.remember("queued-chat", "Queued chat");
+    app.settings.remember("idle-chat", "Idle chat");
+    app.thread_id = Some("queued-chat".into());
+    app.queued_job = Some(QueuedJob {
+        order: 1,
+        prompt: "keep this task".into(),
+        model: "mock-model".into(),
+        effort: "low".into(),
+    });
+
+    app.move_chat("queued-chat", other_project);
+    assert!(app.queued_job.is_some());
+    app.park_conversation();
+    app.move_chat("queued-chat", other_project);
+    app.move_chat("idle-chat", other_project);
+
+    assert_eq!(app.sessions.len(), 1);
+    assert_eq!(
+        app.sessions[0].queued_job.as_ref().unwrap().prompt,
+        "keep this task"
+    );
+    assert_eq!(app.settings.recent[1].project_id, current_project);
+    assert_eq!(app.settings.recent[0].project_id, Some(other_project));
+}
+
+#[test]
+fn failed_send_preserves_the_submitted_prompt_and_newer_draft() {
+    let mut app = chat_fixture();
+    app.prompt = "newer draft".into();
+    app.queued_prompt = Some("queued input".into());
+    app.loading = true;
+    app.pending.insert(999, Pending::Start);
+    app.process(json!({"id":999,"error":{"message":"failed to create thread"}}));
+    assert!(!app.loading);
+    assert_eq!(app.prompt, "newer draft");
+    assert!(
+        app.transcript
+            .messages
+            .iter()
+            .any(|m| m.body == "queued input")
+    );
+
+    app.submitted_prompt = "turn input".into();
+    app.busy = true;
+    app.pending.insert(999, Pending::Turn);
+    app.process(json!({"id":999,"error":{"message":"failed to start turn"}}));
+    assert!(!app.busy);
+    assert_eq!(app.prompt, "newer draft");
+    assert!(
+        app.transcript
+            .messages
+            .iter()
+            .any(|m| m.body == "turn input")
+    );
+
+    app.queued_prompt = Some("unsubmitted input".into());
+    app.prompt.clear();
+    app.disconnect();
+    assert_eq!(app.prompt, "unsubmitted input");
+}
+
+#[test]
+fn failed_queued_resume_does_not_send_into_a_different_thread() {
+    let mut app = chat_fixture();
+    app.queued_job = Some(QueuedJob {
+        order: 1,
+        prompt: "resume this work".into(),
+        model: String::new(),
+        effort: String::new(),
+    });
+    app.loading = true;
+    app.pending.insert(999, Pending::Resume);
+    app.process(json!({"id":999,"error":{"message":"conversation unavailable"}}));
+    assert_eq!(app.prompt, "resume this work");
+    assert!(app.queued_job.is_none());
+    assert!(app.thread_id.is_none());
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn saved_rtk_chat_still_resumes_if_config_read_fails() {
+    let mut app = chat_fixture();
+    app.rtk_path = std::env::current_exe().ok();
+    app.connect(&Wake::default());
+    pump_until(&mut app, |app| app.ready && app.pending.is_empty());
+    app.settings.remember("disk-chat", "previous chat");
+    app.settings.recent[0].efficiency.rtk = true;
+    app.resume(app.settings.recent[0].clone());
+    let id = *app
+        .pending
+        .iter()
+        .find(|(_, p)| matches!(p, Pending::PrepareThread { .. }))
+        .unwrap()
+        .0;
+    app.process(json!({"id":id,"error":{"code":-32601,"message":"unsupported config read"}}));
+    assert!(app.pending.values().any(|p| matches!(p, Pending::Resume)));
+    pump_until(&mut app, |app| {
+        app.thread_id.as_deref() == Some("disk-chat") && !app.loading
+    });
+    assert!(app.error.is_none());
+}
+
+#[test]
+fn saved_rtk_chat_can_resume_when_the_filter_is_missing() {
+    let mut app = chat_fixture();
+    app.rtk_path = None;
+    app.connect(&Wake::default());
+    pump_until(&mut app, |app| app.ready && app.pending.is_empty());
+
+    app.settings.remember("disk-chat", "previous chat");
+    app.settings.recent[0].efficiency.rtk = true;
+    app.resume(app.settings.recent[0].clone());
+
+    assert!(app.pending.values().any(|p| matches!(p, Pending::Resume)));
+    assert!(app.active_efficiency.rtk);
+    pump_until(&mut app, |app| {
+        app.thread_id.as_deref() == Some("disk-chat") && !app.loading
+    });
+    assert!(app.error.is_none());
+}
+
+#[test]
 fn approval_preview_shows_scope_and_flags_truncated_content() {
     let (text, complete) = approval_preview(
         &json!({"command":"ls", "cwd":crate::transport::test_cwd(), "threadId":"private-id", "additionalPermissions":{"network":true}}),
@@ -641,6 +919,88 @@ fn approval_preview_shows_scope_and_flags_truncated_content() {
         )
         .1
     );
+}
+
+#[test]
+fn changing_project_directory_reconnects_idle_chats_without_losing_drafts() {
+    let mut app = live_worker();
+    app.send(json!({"method":"test/finish"}));
+    pump_until(&mut app, |a| !a.busy && a.pending.is_empty());
+    let original_cwd = app.settings.cwd.clone();
+    let original_pid = app.backend.as_ref().unwrap().pid();
+    let mut project = app.settings.active().unwrap().clone();
+    app.settings.remember("parked-chat", "Parked chat");
+    app.prompt = "foreground draft".into();
+    let parked_backend = Backend::start(&app.binary, &original_cwd, || {}).unwrap();
+    app.sessions.push(Session {
+        project_id: Some(project.id),
+        cwd: original_cwd.clone(),
+        backend: Some(parked_backend),
+        ready: true,
+        thread_id: Some("parked-chat".into()),
+        prompt: "parked draft".into(),
+        ..Default::default()
+    });
+    project.cwd = std::fs::canonicalize(env!("CARGO_MANIFEST_DIR"))
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    assert_ne!(project.cwd, original_cwd);
+    let cwd = project.cwd.clone();
+
+    app.update_project(project).unwrap();
+
+    assert_eq!(app.sessions[0].cwd, cwd);
+    assert!(app.sessions[0].backend.is_none());
+    assert_eq!(app.sessions[0].thread_id.as_deref(), Some("parked-chat"));
+    assert_eq!(app.sessions[0].prompt, "parked draft");
+    assert!(app.settings.recent.iter().all(|recent| recent.cwd == cwd));
+    pump_until(&mut app, |a| {
+        a.thread_id.as_deref() == Some("worker-a") && !a.loading
+    });
+    assert_eq!(app.settings.cwd, cwd);
+    assert_eq!(app.prompt, "foreground draft");
+    assert_ne!(app.backend.as_ref().unwrap().pid(), original_pid);
+
+    app.activate_session(0);
+    pump_until(&mut app, |a| {
+        a.thread_id.as_deref() == Some("parked-chat") && !a.loading
+    });
+    assert_eq!(app.settings.cwd, cwd);
+    assert_eq!(app.prompt, "parked draft");
+}
+
+#[test]
+fn directory_edits_wait_only_for_work_in_the_edited_project() {
+    let mut app = live_worker();
+    let mut project = app.settings.active().unwrap().clone();
+    let first_id = project.id;
+    project.name = "Renamed".into();
+    app.update_project(project.clone()).unwrap();
+    assert_eq!(app.settings.active().unwrap().name, "Renamed");
+    assert!(app.busy);
+
+    project.cwd = env!("CARGO_MANIFEST_DIR").into();
+    assert!(app.update_project(project.clone()).is_err());
+    let other_id = app
+        .settings
+        .add_project("Other", crate::transport::test_cwd(), "")
+        .unwrap();
+    let mut other = app.settings.projects[1].clone();
+    other.cwd.clone_from(&project.cwd);
+    app.update_project(other).unwrap();
+    app.switch_project(other_id);
+    pump_until(&mut app, |a| a.ready && a.pending.is_empty());
+
+    assert!(app.update_project(project.clone()).is_err());
+    let working = app
+        .sessions
+        .iter()
+        .find(|s| s.project_id == Some(first_id))
+        .unwrap();
+    assert!(working.busy);
+    assert_ne!(working.cwd, project.cwd);
+    assert_eq!(app.settings.active_project, Some(other_id));
 }
 
 #[test]

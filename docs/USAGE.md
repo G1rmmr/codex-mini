@@ -54,6 +54,11 @@ The composer stays at the bottom even in a new chat.
 
 Open Settings to choose English or 한국어 and Light or Dark. Changes apply immediately and persist across restarts. The default is Korean / Dark. Chats, project names and Codex replies keep their original text.
 
+Under **Settings → General → GPU acceleration**, choose whether to use GPU
+rendering. The app starts with software rendering by default. Use **Quit**, then
+open Mini again to apply a change. Settings shows the active renderer. If GPU
+initialization fails, Mini uses software rendering.
+
 Pretendard Regular and Bold are embedded for consistent Korean and English text on all three platforms. No separate Korean font installation is required for the UI. A custom font works too: `CODEX_MINI_FONT=/path/to/font.ttf ./run.sh`.
 
 ## Chat controls
@@ -61,7 +66,7 @@ Pretendard Regular and Bold are embedded for consistent Korean and English text 
 - Messages sent during a running task are added to that same task immediately. During context compaction or initial chat preparation, wait for the chat to be ready.
 - Your messages appear on the right immediately and reconcile with server history. Failed follow-ups are restored to the composer, or kept in a copyable failure entry if you have already started a new draft.
 - Switching projects connects the selected project automatically. Inactive idle connections close, including completed background chats in the same project; running tasks and pending approvals keep their connections until finished. Returning to a suspended chat reconnects and restores its history, model, effort and draft. Auto-accept resets when a connection closes.
-- You can add projects during work. They are saved without switching away from the active task; select them whenever needed. Editing the active project waits until its task finishes, then saving reconnects automatically.
+- You can add projects during work. They are saved without switching away from the active task; select them whenever needed. Changing a project's folder waits for that project's work to finish. Idle chats reconnect in the new folder and keep their drafts.
 - Model selection lives in new chats, outside Settings. The account's model catalog supplies the choices.
 - The composer has a visible **Auto-accept off/on** button. Open its sliders button to change effort or use the same auto-accept toggle. Effort applies to the next message; an in-flight response keeps its original effort. Model and effort are remembered per chat.
 - The effort control's tooltip includes a local suggestion based on project instructions and the available catalog. It does not call a model or guarantee the best choice.
@@ -85,7 +90,7 @@ Pretendard Regular and Bold are embedded for consistent Korean and English text 
 - Protocol wake-ups are bounded and coalesced to roughly 30 updates/second. Input events remain immediate. The async executor uses one worker. An idle chat has no application polling timer. Elapsed-time clocks run for visible active chats or usage views; quota reset countdowns update while the usage view is visible. There is no recurring quota network poll. A visible focused editor can still redraw its caret; hidden windows skip Markdown parsing and UI layout.
 - Composer typing, Korean IME preedit, caret movement and scrolling do not rescan Markdown or request automatic history scrolling. Unchanged message widgets are retained until their content, expansion, theme or zoom changes; the renderer still handles window resizing. Backend event draining yields after four milliseconds per conversation so stream bursts leave time for input.
 - Korean composing syllables are displayed underlined before commit. A small patch to the bundled winit 0.30.13 keeps the X11 composition session alive across syllable commits, so subsequent Fcitx Hangul preedit updates are delivered immediately.
-- The default release contains the software renderer. Build with `--features gpu` on Linux/macOS or `-Gpu` in PowerShell to include wgpu. The optional GPU build can use `ICED_BACKEND=tiny-skia` for software rendering. Compare both renderers on your actual Linux machine; neither is universally faster.
+- Installers and portable releases include both renderers. For a local source build, use `--features gpu` on Linux/macOS or `-Gpu` in PowerShell to include wgpu. Use Settings → General to switch and compare performance on your machine.
 
 ## Background work and notifications
 
@@ -115,14 +120,9 @@ Open `설정` (Settings) for the current project's reasoning effort, skill, MCP 
 - Exclude unused skills and MCP servers. New chats pick up the changes.
 - Optional RTK filter. Plain `cargo test`, `clippy`, `build`, `check` commands only.
 
-```sh
-./scripts/install-rtk.sh
-```
+Run `./scripts/install-rtk.sh` in a source checkout or portable release. For an installed copy, such as a `.deb` or an app moved to Applications, run `./scripts/install-rtk.sh --installed` from the source checkout or portable release. This installs RTK in Mini's settings folder (`$XDG_CONFIG_HOME/codex-mini` when set, otherwise `~/.config/codex-mini` on Linux or `~/Library/Application Support/codex-mini` on macOS).
 
-The automatic RTK hook supports Bash on Linux and macOS. It is unavailable on Windows.
-
-Restart Mini. In Settings, tick `Cargo 로그` → `RTK 필터` (Cargo output → RTK filter) under the current project. Start a new chat.
-The installer pins RTK OSS 1.2.0 and checks its SHA-256.
+The installer pins RTK OSS 1.2.0 and checks its SHA-256. The automatic RTK hook supports Bash on Linux and macOS. Restart Mini, then enable **Cargo output → RTK filter** under the current project's settings. New and resumed chats can run without the filter if RTK is unavailable. The hook runs only when Codex trusts it.
 
 RTK may omit useful detail. Follow its recovery hint where available, or disable the filter and rerun.
 Its telemetry is disabled for Mini's rewritten commands.

@@ -11,7 +11,7 @@ The app uses an installed Codex CLI. It is not bundled. Sign in from Mini on lau
 
 ## CI
 
-Pushes to `main` or `codex/**`, pull requests, and manual runs execute format, Clippy, tests, release builds and packaging on all three targets. Tests use a Python fixture. No API keys or model calls. CI also checks the optional GPU feature and captures software-rendered UI PNGs on all three platforms. Linux uses Xvfb; UI text uses the embedded Pretendard font. Screenshot smoke tests use synthetic data and do not connect to Codex, save settings, or create a tray icon.
+Pushes to `main` or `codex/**`, pull requests, and manual runs execute format, Clippy, software-build tests, GPU-enabled release builds and packaging on all three targets. Tests use a Python fixture. No API keys or model calls. CI captures software-rendered UI PNGs from the release executables. Linux uses Xvfb and the UI uses the embedded Pretendard font. Screenshot smoke tests use synthetic data and do not connect to Codex, save settings, or create a tray icon.
 
 Download archives from the run's Artifacts section. Artifacts expire after 14 days. Each archive includes the app, usage notes and dependency license text. RTK is optional and downloaded separately.
 
@@ -48,7 +48,13 @@ On Windows, use `./scripts/package.ps1` for the last step.
 
 ## Renderer and UI verification
 
-The default release builds tiny-skia only, without wgpu, a WebView, or a bundled browser. GPU rendering is opt-in:
+Release installers and portable archives include both tiny-skia and wgpu.
+The application starts with tiny-skia software rendering by default.
+Settings → General → GPU acceleration takes effect after quitting and reopening
+Mini. If GPU initialization fails, Mini starts with software rendering. An
+explicit `ICED_BACKEND` overrides the saved preference and backend order.
+
+Local source builds include tiny-skia by default. To include wgpu in a local build:
 
 ```sh
 ./scripts/build.sh --features gpu

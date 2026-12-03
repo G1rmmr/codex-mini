@@ -28,12 +28,16 @@ impl Options {
         )
     }
 
+    pub fn uses_rtk(&self, rtk: Option<&Path>) -> bool {
+        self.rtk && rtk.is_some_and(executable_rtk)
+    }
+
     pub fn config(
         &self,
-        executable: &Path,
+        executable: Option<&Path>,
         rtk: Option<&Path>,
         inherited: &Value,
-    ) -> Result<Value, String> {
+    ) -> Value {
         let mut config = json!({});
         if !self.effort.is_empty() {
             config["model_reasoning_effort"] = self.effort.clone().into();
@@ -62,16 +66,13 @@ impl Options {
                 config[format!("mcp_servers.{name}.enabled")] = false.into();
             }
         }
-        if self.rtk {
-            if cfg!(windows) {
-                return Err(
-                    "Windows에서는 RTK 자동 필터를 꺼 주세요. 현재 Bash 명령만 지원합니다.".into(),
-                );
-            }
-            let rtk = rtk.ok_or("RTK 실행 파일이 없습니다. 로그 필터를 끄고 다시 시도하세요.")?;
+        if let Some((executable, rtk)) = executable
+            .and_then(Path::to_str)
+            .zip(rtk.filter(|path| self.uses_rtk(Some(path))))
+        {
             let command = format!(
                 "{} --rtk-hook {}",
-                quote(&executable.to_string_lossy()),
+                quote(executable),
                 quote(&rtk.to_string_lossy())
             );
             let mut hooks = inherited["hooks"]["PreToolUse"]
@@ -87,7 +88,7 @@ impl Options {
         // config/read includes null optional fields. TOML overrides cannot represent
         // null (the server otherwise converts it to an invalid empty string).
         strip_nulls(&mut config);
-        Ok(config)
+        config
     }
 }
 
@@ -108,27 +109,42 @@ fn strip_nulls(value: &mut Value) {
     }
 }
 
-pub fn bundled_rtk() -> Option<PathBuf> {
+pub fn find_rtk() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    if cfg!(windows) {
-        return None;
-    }
     let dir = exe.parent()?;
-    let candidates = vec![dir.join("rtk"), dir.join("dist/rtk")];
+    let mut candidates = vec![dir.join("rtk"), dir.join("dist/rtk")];
     #[cfg(target_os = "macos")]
-    let candidates = {
-        let mut paths = candidates;
-        if let Some(bundle) = exe
-            .ancestors()
-            .nth(3)
-            .filter(|p| p.extension().is_some_and(|e| e == "app"))
-            && let Some(parent) = bundle.parent()
-        {
-            paths.push(parent.join("dist/rtk"));
-        }
-        paths
-    };
-    candidates.into_iter().find(|p| p.is_file())
+    if let Some(bundle) = exe
+        .ancestors()
+        .nth(3)
+        .filter(|p| p.extension().is_some_and(|e| e == "app"))
+        && let Some(parent) = bundle.parent()
+    {
+        candidates.push(parent.join("dist/rtk"));
+    }
+    if let Some(settings) = crate::platform::settings_dir() {
+        candidates.push(settings.join("rtk"));
+    }
+    candidates.into_iter().find(|path| executable_rtk(path))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn executable_rtk(path: &Path) -> bool {
+    if !path.is_absolute() || !path.is_file() {
+        return false;
+    }
+    path.to_str()
+        .and_then(|path| std::ffi::CString::new(path).ok())
+        // X_OK also checks access restrictions such as Linux noexec mounts.
+        .is_some_and(|path| {
+            // SAFETY: CString supplies a NUL-terminated pointer for this call.
+            unsafe { libc::access(path.as_ptr(), libc::X_OK) == 0 }
+        })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn executable_rtk(_path: &Path) -> bool {
+    false
 }
 
 pub fn quote(s: &str) -> String {
@@ -174,7 +190,7 @@ pub fn run_hook(rtk: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let value: Value = serde_json::from_str(&input)?;
     let response = if value["hook_event_name"] == "PreToolUse"
         && value["tool_name"] == "Bash"
-        && rtk.is_file()
+        && executable_rtk(rtk)
     {
         value["tool_input"]["command"].as_str().and_then(|c| rewrite(c, rtk)).map(|command| {
             // Keep other Bash input fields (timeouts, descriptions, etc.).
@@ -220,29 +236,39 @@ mod tests {
     #[test]
     fn defaults_leave_shared_config_alone() {
         assert_eq!(
-            Options::default()
-                .config(Path::new("mini"), None, &json!({}))
-                .unwrap(),
+            Options::default().config(Some(Path::new("mini")), None, &json!({})),
             json!({})
         );
+    }
+
+    #[test]
+    fn unavailable_rtk_skips_its_hook_and_preserves_other_overrides() {
+        let inherited = json!({
+            "skills":{"config":[{"path":"/a/SKILL.md","enabled":false}]},
+            "hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"true"}]}]}
+        });
         let options = Options {
             effort: "medium".into(),
             rtk: true,
-            ..Default::default()
+            disabled_skills: vec!["/b/SKILL.md".into()],
+            disabled_mcp: vec!["example".into()],
         };
-        assert!(options.config(Path::new("mini"), None, &json!({})).is_err());
-        if cfg!(windows) {
-            return;
+        let executable = std::env::current_exe().ok();
+        for (mini, rtk) in [
+            (Some(Path::new("mini")), None),
+            (Some(Path::new("mini")), Some(Path::new("rtk"))),
+            (None, executable.as_deref()),
+        ] {
+            let config = options.config(mini, rtk, &inherited);
+            assert!(config.get("hooks.PreToolUse").is_none());
+            assert_eq!(config["model_reasoning_effort"], "medium");
+            assert_eq!(config["skills.config"].as_array().unwrap().len(), 2);
+            assert_eq!(config["mcp_servers.example.enabled"], false);
         }
-        assert_eq!(
-            options
-                .config(Path::new("mini"), Some(Path::new("rtk")), &json!({}))
-                .unwrap()["model_reasoning_effort"],
-            "medium"
-        );
     }
+
     #[test]
-    #[cfg(unix)]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn preserve_inherited_hooks_and_disabled_skills() {
         let inherited = json!({"skills":{"config":[{"path":"/a/SKILL.md","enabled":false}]},"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"true","timeout":null}]}]}});
         let options = Options {
@@ -250,9 +276,8 @@ mod tests {
             disabled_skills: vec!["/b/SKILL.md".into()],
             ..Default::default()
         };
-        let config = options
-            .config(Path::new("mini"), Some(Path::new("rtk")), &inherited)
-            .unwrap();
+        let rtk = std::env::current_exe().unwrap();
+        let config = options.config(Some(Path::new("mini")), Some(&rtk), &inherited);
         assert_eq!(config["skills.config"][0]["enabled"], false);
         assert_eq!(config["skills.config"].as_array().unwrap().len(), 2);
         assert_eq!(config["hooks.PreToolUse"].as_array().unwrap().len(), 2);
@@ -261,5 +286,23 @@ mod tests {
                 .get("timeout")
                 .is_none()
         );
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn rtk_requires_executable_file() {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let path = std::env::temp_dir().join(format!("codex-mini-rtk-test-{}", std::process::id()));
+        std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&path)
+            .unwrap();
+        let executable = executable_rtk(&path);
+        std::fs::remove_file(path).unwrap();
+        assert!(!executable);
+        assert!(executable_rtk(&std::env::current_exe().unwrap()));
     }
 }

@@ -30,7 +30,7 @@ def source_digest():
 def license_inputs():
     names = ['Cargo.toml', 'Cargo.lock', 'about.toml', 'about.hbs', 'THIRD_PARTY_NOTICES.md']
     names += [p.relative_to(ROOT).as_posix() for p in (ROOT / 'licenses').rglob('*') if p.is_file()]
-    names += ['vendor/winit/LICENSE', 'vendor/iced_tiny_skia/LICENSE', 'vendor/winit/docs/res/ATTRIBUTION.md']
+    names += ['vendor/winit/LICENSE', 'vendor/iced_tiny_skia/LICENSE', 'vendor/iced_renderer/LICENSE', 'vendor/winit/docs/res/ATTRIBUTION.md']
     return {name: digest(ROOT / name) for name in sorted(names)}
 
 

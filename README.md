@@ -27,6 +27,8 @@ GitHub Releases include a per-user Windows x64 Setup.exe, an Apple Silicon DMG
 (drag Codex Mini to Applications), and an amd64 Debian package (install with
 `sudo apt install ./codex-mini-<version>-linux-x86_64.deb`). Portable ZIP and
 tar.gz downloads remain available. Install the Codex CLI separately.
+Installers and portable releases include GPU acceleration, with software
+rendering selected by default.
 
 ## Build
 
@@ -76,6 +78,7 @@ Launching Mini again brings the existing window forward instead of starting anot
 Use the chat header's `···` → Quit to stop it. Follow-up questions also send a system notification,
 even when another request is pending or Auto-accept is on.
 Task notifications can be switched off under Settings → Notifications.
+Enable GPU acceleration under Settings → General, then quit and reopen Mini.
 Settings: English / Korean. Light / dark.
 
 Folded command logs, Markdown replies, on-demand history, a task queue (one concurrent task by default), and on-demand process resource diagnostics.

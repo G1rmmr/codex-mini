@@ -1,6 +1,6 @@
 //! Iced front end. Protocol workers wake the UI; a hidden/idle window has no timer.
 use crate::{
-    controller::{MiniApp, Pending},
+    controller::{MAX_PROMPT_BYTES, MiniApp, PROMPT_TOO_LONG, Pending},
     i18n::Language,
     preferences::Theme,
     runtime::Wake,
@@ -125,6 +125,7 @@ pub enum Message {
     ProjectSave,
     Language(bool),
     Light(bool),
+    ToggleGpuAcceleration,
     Notifications(bool),
     Concurrency(usize),
     GlobalTab(usize),
@@ -162,7 +163,7 @@ pub enum Message {
     ConfirmDelete,
     CancelDelete,
     Compact,
-    CancelQueued(Option<usize>),
+    CancelQueued(u64),
     Hide,
     Quit,
     ConfirmQuit,
@@ -234,6 +235,7 @@ pub struct App {
     activation: crate::instance::Activation,
     window: window::Id,
     page: Page,
+    startup_gpu_acceleration: bool,
     sidebar: bool,
     sidebar_overlay: bool,
     sidebar_dragging: bool,
@@ -267,6 +269,12 @@ pub fn run(
     smoke_output: Option<std::path::PathBuf>,
     benchmark_output: Option<std::path::PathBuf>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(feature = "gpu")]
+    iced_renderer::fallback::set_default_backend(if settings.gpu_acceleration {
+        "wgpu,tiny-skia"
+    } else {
+        "tiny-skia"
+    });
     let wake = Wake::default();
     let activation = crate::instance::Activation::default();
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -338,6 +346,7 @@ pub fn run(
             } else {
                 Page::Chat
             },
+            startup_gpu_acceleration: settings.gpu_acceleration,
             sidebar: settings.sidebar_visible,
             sidebar_overlay: false,
             sidebar_dragging: false,
@@ -429,6 +438,18 @@ impl App {
             }) => Some(Message::Dismiss),
             _ => None,
         }));
+        if cfg!(feature = "gpu") && self.page == Page::Settings {
+            subscriptions.push(iced::event::listen_raw(|event, _, _| match event {
+                iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                    physical_key:
+                        iced::keyboard::key::Physical::Code(iced::keyboard::key::Code::KeyG),
+                    modifiers: iced::keyboard::Modifiers::ALT,
+                    repeat: false,
+                    ..
+                }) => Some(Message::ToggleGpuAcceleration),
+                _ => None,
+            }));
+        }
         if self.sidebar_dragging {
             subscriptions.push(iced::event::listen_raw(|event, _, _| match event {
                 iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
@@ -541,6 +562,9 @@ impl App {
     fn update(&mut self, message: Message) -> Task<Message> {
         // Composer and IME changes must not scan Markdown or snap the history.
         // The editor owns the preedit text; keep its widget and focus stable.
+        let chat_was_visible = self.page == Page::Chat && !self.core.hidden;
+        let composer_was_available = chat_was_visible && !self.chat_needs_setup();
+        let focus_composer = matches!(message, Message::FocusComposer | Message::NewChat);
         let input_only = matches!(
             message,
             Message::Compose(_) | Message::Composing(_) | Message::Scrolled(_) | Message::Clock
@@ -591,14 +615,10 @@ impl App {
             }
             Message::Wake => {
                 let old_auth_url = self.core.auth_url.clone();
-                let was_connected = self.core.ready && !self.core.needs_auth;
                 self.core.tick_logic(&self.wake);
                 let mut tasks = Vec::new();
                 if self.activation.take() {
                     tasks.push(self.show());
-                }
-                if !was_connected && self.core.ready && !self.core.needs_auth {
-                    tasks.push(widget::operation::focus(self.composer_id.clone()));
                 }
                 if self.core.auth_url != old_auth_url
                     && let Some(url) = &self.core.auth_url
@@ -620,6 +640,12 @@ impl App {
             }
             Message::Opened(id, preferred) => {
                 self.window = id;
+                #[cfg(feature = "gpu")]
+                if self.smoke_output.is_some()
+                    && let Some(info) = iced_renderer::fallback::active_backend()
+                {
+                    eprintln!("Renderer: {} ({})", info.backend, info.adapter);
+                }
                 task = window::monitor_size(id).then(move |monitor| {
                     window::position(id).map(move |origin| Message::PositionWindow {
                         preferred,
@@ -641,9 +667,10 @@ impl App {
                 if let Some(position) = placement.position {
                     task = task.chain(window::move_to(self.window, position));
                 }
-                task = task
-                    .chain(window::set_mode(self.window, window::Mode::Windowed))
-                    .chain(widget::operation::focus(self.composer_id.clone()));
+                task = task.chain(window::set_mode(self.window, window::Mode::Windowed));
+                if composer_was_available {
+                    task = task.chain(widget::operation::focus(self.composer_id.clone()));
+                }
                 if self.smoke_output.is_none() {
                     self.core.connect(&self.wake);
                 }
@@ -662,7 +689,7 @@ impl App {
                 }
             }
             Message::Scrolled(bottom) => self.follow_bottom = bottom,
-            Message::Composing(active) => self.core.prompt_composing = active,
+            Message::Composing(active) => self.core.prompt_composing = active && chat_was_visible,
             Message::Clock => {}
             Message::Login => {
                 if self.core.ready
@@ -756,7 +783,6 @@ impl App {
                 self.page = Page::Chat;
                 self.popup = None;
                 self.sidebar_overlay = false;
-                task = widget::operation::focus(self.composer_id.clone());
             }
             Message::Connect => {
                 self.popup = None;
@@ -772,7 +798,6 @@ impl App {
             Message::NewChat => {
                 self.core.new_chat();
                 self.reset_chat();
-                task = widget::operation::focus(self.composer_id.clone());
             }
             Message::SelectProject(id) => {
                 self.core.switch_project(id);
@@ -796,15 +821,32 @@ impl App {
                 self.reset_chat();
             }
             Message::Compose(action) => {
-                self.composer.perform(action);
-                let prompt = self.composer.text();
-                if prompt.len() <= 128 * 1024 {
-                    self.core.prompt = prompt;
+                if matches!(&action, text_editor::Action::Edit(text_editor::Edit::Paste(text))
+                    if text.len() > MAX_PROMPT_BYTES)
+                {
+                    self.core.error = Some(PROMPT_TOO_LONG.into());
+                } else {
+                    let editing = action.is_edit();
+                    self.composer.perform(action);
+                    if editing {
+                        let prompt = self.composer.text();
+                        if prompt.len() > MAX_PROMPT_BYTES {
+                            self.composer = text_editor::Content::with_text(&self.core.prompt);
+                            self.core.error = Some(PROMPT_TOO_LONG.into());
+                        } else {
+                            self.core.prompt = prompt;
+                            if self.core.error.as_deref() == Some(PROMPT_TOO_LONG) {
+                                self.core.error = None;
+                            }
+                        }
+                    }
                 }
             }
             Message::Send => {
-                self.core.submit();
-                self.follow_bottom = true;
+                if self.core.error.as_deref() != Some(PROMPT_TOO_LONG) {
+                    self.core.submit();
+                    self.follow_bottom = true;
+                }
             }
             Message::Stop => {
                 if let (Some(thread), Some(turn)) =
@@ -1001,6 +1043,10 @@ impl App {
             }
             Message::Light(light) => {
                 self.core.settings.theme = if light { Theme::Light } else { Theme::Dark };
+                self.core.save();
+            }
+            Message::ToggleGpuAcceleration => {
+                self.core.settings.gpu_acceleration = !self.core.settings.gpu_acceleration;
                 self.core.save();
             }
             Message::Notifications(enabled) => {
@@ -1347,29 +1393,34 @@ impl App {
                 self.popup = None;
                 self.core.compact();
             }
-            Message::CancelQueued(index) => {
-                let job = if let Some(i) = index {
+            Message::CancelQueued(order) => {
+                let active = self
+                    .core
+                    .queued_job
+                    .as_ref()
+                    .is_some_and(|job| job.order == order);
+                let target = if active {
+                    Some((&mut self.core.queued_job, &mut self.core.prompt))
+                } else {
                     self.core
                         .sessions
-                        .get_mut(i)
-                        .and_then(|s| s.queued_job.take())
-                } else {
-                    self.core.queued_job.take()
+                        .iter_mut()
+                        .find(|session| {
+                            session
+                                .queued_job
+                                .as_ref()
+                                .is_some_and(|job| job.order == order)
+                        })
+                        .map(|session| (&mut session.queued_job, &mut session.prompt))
                 };
-                if let Some(job) = job {
-                    if let Some(i) = index {
-                        if let Some(s) = self.core.sessions.get_mut(i) {
-                            if s.prompt.is_empty() {
-                                s.prompt = job.prompt;
-                            } else {
-                                s.prompt.push_str(&format!("\n\n{}", job.prompt));
-                            }
-                        }
-                    } else if self.core.prompt.is_empty() {
-                        self.core.prompt = job.prompt;
-                    } else {
-                        self.core.prompt.push_str(&format!("\n\n{}", job.prompt));
+                if let Some((queued, draft)) = target
+                    && let Some(job) = queued.take()
+                {
+                    if !draft.is_empty() {
+                        draft.push_str("\n\n");
                     }
+                    draft.push_str(&job.prompt);
+                    self.wake.request_repaint();
                 }
             }
             Message::Hide => self.core.desktop.request(crate::desktop::Action::Hide),
@@ -1381,6 +1432,12 @@ impl App {
         }
         if input_only {
             return task;
+        }
+        let chat_is_visible = self.page == Page::Chat && !self.core.hidden;
+        if !chat_is_visible {
+            self.core.prompt_composing = false;
+        } else if focus_composer || (!composer_was_available && !self.chat_needs_setup()) {
+            task = task.chain(widget::operation::focus(self.composer_id.clone()));
         }
         self.sync();
         if self.core.ready
@@ -1562,24 +1619,7 @@ impl App {
                 self.core.switch_project(id);
             }
         } else {
-            if self.core.busy || self.core.loading {
-                return Err("작업이 끝난 뒤 프로젝트를 편집하세요.".into());
-            }
-            if let Some(existing) = self
-                .core
-                .settings
-                .projects
-                .iter_mut()
-                .find(|v| v.id == p.id)
-            {
-                *existing = p.clone();
-            }
-            if self.core.settings.active_project == Some(p.id) {
-                self.core.disconnect();
-                self.core.settings.cwd = p.cwd;
-                self.core.transcript = Default::default();
-                self.core.connect(&self.wake);
-            }
+            self.core.update_project(p)?;
         }
         self.core.save();
         Ok(())
@@ -1717,31 +1757,35 @@ impl App {
             ]
             .into()
         };
-        let main = container(main).width(Fill).height(Fill);
-        let layout: Element<'_, Message> = if self.sidebar_docked() {
-            let splitter = widget::mouse_area(
-                container(widget::rule::vertical(1))
-                    .center_x(5)
-                    .height(Fill),
-            )
-            .interaction(iced::mouse::Interaction::ResizingHorizontally)
-            .on_press(Message::SidebarResizeStart);
-            row![self.sidebar_view(), splitter, main]
-                .height(Fill)
-                .into()
-        } else if self.sidebar_overlay {
-            let backdrop =
-                widget::mouse_area(container(space()).width(Fill).height(Fill).style(|_| {
-                    container::Style {
-                        background: Some(iced::Color::from_rgba(0., 0., 0., 0.4).into()),
-                        ..Default::default()
-                    }
-                }))
-                .on_press(Message::Sidebar);
-            widget::stack![main, widget::opaque(backdrop), self.sidebar_view()].into()
-        } else {
-            main.into()
-        };
+        // Keep the main workspace at a stable position in the widget tree.
+        let mut main = widget::stack![container(main).width(Fill).height(Fill)];
+        let (sidebar, splitter): (Element<'_, Message>, Element<'_, Message>) =
+            if self.sidebar_docked() {
+                let splitter = widget::mouse_area(
+                    container(widget::rule::vertical(1))
+                        .center_x(5)
+                        .height(Fill),
+                )
+                .interaction(iced::mouse::Interaction::ResizingHorizontally)
+                .on_press(Message::SidebarResizeStart);
+                (self.sidebar_view(), splitter.into())
+            } else {
+                if self.sidebar_overlay {
+                    let backdrop =
+                        widget::mouse_area(container(space()).width(Fill).height(Fill).style(
+                            |_| container::Style {
+                                background: Some(iced::Color::from_rgba(0., 0., 0., 0.4).into()),
+                                ..Default::default()
+                            },
+                        ))
+                        .on_press(Message::Sidebar);
+                    main = main
+                        .push(widget::opaque(backdrop))
+                        .push(self.sidebar_view());
+                }
+                (space().into(), space().into())
+            };
+        let layout = row![sidebar, splitter, main].height(Fill);
         let mut root = column![layout].height(Fill);
         if self.logical_height() >= 420. {
             // Whole chrome extents avoid a shared antialiased clip pixel at 150%.
@@ -1968,11 +2012,11 @@ impl App {
             }
         }
         if let Some(job) = &self.core.queued_job {
-            items = items.push(self.queue_row(&job.prompt, None));
+            items = items.push(self.queue_row(&job.prompt, job.order));
         }
         for (i, s) in self.core.sessions.iter().enumerate() {
             if let Some(job) = &s.queued_job {
-                items = items.push(self.queue_row(&job.prompt, Some(i)));
+                items = items.push(self.queue_row(&job.prompt, job.order));
             }
             if s.busy || s.loading || !s.approvals.is_empty() {
                 let project = self
@@ -2031,7 +2075,7 @@ impl App {
         })
         .into()
     }
-    fn queue_row<'a>(&self, prompt: &'a str, index: Option<usize>) -> Element<'a, Message> {
+    fn queue_row<'a>(&self, prompt: &'a str, order: u64) -> Element<'a, Message> {
         row![
             text(format!(
                 "{} · {}",
@@ -2040,7 +2084,7 @@ impl App {
             ))
             .size(12)
             .width(Fill),
-            self.small_button("×", Message::CancelQueued(index))
+            self.small_button("×", Message::CancelQueued(order))
         ]
         .padding(8)
         .align_y(iced::Center)
@@ -2173,41 +2217,41 @@ impl App {
                 }));
             }
         }
-        if c.transcript.messages.is_empty() && c.approvals.is_empty() && (!c.ready || c.needs_auth)
-        {
+        let empty = c.transcript.messages.is_empty() && c.approvals.is_empty();
+        if self.chat_needs_setup() {
             body = body.push(
                 container(self.setup_view())
                     .center_x(Fill)
                     .center_y(Fill)
                     .padding(gutter),
             );
-        } else if c.transcript.messages.is_empty() && c.approvals.is_empty() {
-            body = body.push(
-                container(column![
-                    text(self.label("새 작업을 시작하세요", "Start a new task")).size(20),
-                    text(self.label("아래에 작업을 입력하세요. 프로젝트와 대화는 왼쪽에서 전환할 수 있습니다.",
-                        "Describe your task below. Switch projects and chats in the sidebar.")).size(14).color(colors.muted)
-                ].spacing(10)).padding([24, gutter]).width(Fill).height(Fill)
-            );
-            body = body.push(
-                container(container(self.composer_view()).max_width(960).width(Fill))
-                    .center_x(Fill)
-                    .padding([12, gutter]),
-            );
         } else {
-            let history = scrollable(
-                container(container(messages).width(Fill).max_width(960))
-                    .center_x(Fill)
-                    .padding([20, gutter]),
-            )
-            .id(self.scroll.clone())
-            .on_scroll(|v| Message::Scrolled(v.relative_offset().y >= 0.98))
-            .height(Fill);
-            body = body.push(history);
-            let tight = self.logical_height() < 460.;
-            let mut bottom = column![].spacing(if tight { 8 } else { 12 });
-            if c.delete_chat.is_some() {
-                bottom = bottom.push(
+            if empty {
+                body = body.push(
+                    container(column![
+                        text(self.label("새 작업을 시작하세요", "Start a new task")).size(20),
+                        text(self.label("아래에 작업을 입력하세요. 프로젝트와 대화는 왼쪽에서 전환할 수 있습니다.",
+                            "Describe your task below. Switch projects and chats in the sidebar.")).size(14).color(colors.muted)
+                    ].spacing(10)).padding([24, gutter]).width(Fill).height(Fill)
+                );
+            } else {
+                body = body.push(
+                    scrollable(
+                        container(container(messages).width(Fill).max_width(960))
+                            .center_x(Fill)
+                            .padding([20, gutter]),
+                    )
+                    .id(self.scroll.clone())
+                    .on_scroll(|v| Message::Scrolled(v.relative_offset().y >= 0.98))
+                    .height(Fill),
+                );
+            }
+            let tight = !empty && self.logical_height() < 460.;
+            let gap = if tight { 8. } else { 12. };
+            let confirm_delete = !empty && c.delete_chat.is_some();
+            let mut panels = column![].spacing(gap);
+            if confirm_delete {
+                panels = panels.push(
                     container(
                         column![
                             text(self.label(
@@ -2231,9 +2275,20 @@ impl App {
                 );
             }
             if !c.approvals.is_empty() {
-                bottom = bottom.push(self.approval_view());
+                panels = panels.push(self.approval_view());
             }
-            bottom = bottom.push(self.composer_view());
+            // Keep the editor at the same tree position as prompts appear or disappear.
+            let bottom = column![
+                container(panels).padding(iced::Padding {
+                    bottom: if confirm_delete || !c.approvals.is_empty() {
+                        gap
+                    } else {
+                        0.
+                    },
+                    ..Default::default()
+                }),
+                self.composer_view()
+            ];
             body = body.push(
                 container(container(bottom).max_width(960).width(Fill))
                     .center_x(Fill)
@@ -2595,7 +2650,10 @@ impl App {
                 Message::Stop,
             ));
         }
-        let enabled = c.can_send() && !c.prompt.trim().is_empty() && c.queued_job.is_none();
+        let enabled = c.can_send()
+            && !c.prompt.trim().is_empty()
+            && c.queued_job.is_none()
+            && c.error.as_deref() != Some(PROMPT_TOO_LONG);
         let send = button(crate::icons::view(
             Kind::Send,
             if enabled {
@@ -2656,23 +2714,27 @@ impl App {
             text(self.label("전송", "Send")).size(12),
             widget::tooltip::Position::Top,
         ));
-        let mut area = column![].spacing(10);
-        if self.popup == Some(Popup::Model) {
-            area = area.push(container(container(self.popup_view()).width(240)).align_right(Fill));
+        let model_menu_open = self.popup == Some(Popup::Model);
+        let show_status = c.busy || c.loading || c.queued_job.is_some();
+        let mut notices = column![].spacing(10);
+        if model_menu_open {
+            notices =
+                notices.push(container(container(self.popup_view()).width(240)).align_right(Fill));
         }
         if let Some(error) = &c.error {
-            area = area.push(text(c.settings.language.message(error).into_owned()).size(13));
+            notices = notices.push(text(c.settings.language.message(error).into_owned()).size(13));
         }
         if c.needs_auth {
-            area = area.push(self.small_button(self.label("로그인", "Sign in"), Message::Login));
+            notices =
+                notices.push(self.small_button(self.label("로그인", "Sign in"), Message::Login));
         }
         if let Some(url) = &c.auth_url {
-            area = area.push(self.small_button(
+            notices = notices.push(self.small_button(
                 self.label("브라우저에서 로그인", "Sign in with browser"),
                 Message::Link(url.clone()),
             ));
         }
-        if c.busy || c.loading || c.queued_job.is_some() {
+        if show_status {
             let status = if c.queued_job.is_some() {
                 self.label("실행 대기", "Queued")
             } else if c.loading {
@@ -2687,19 +2749,36 @@ impl App {
             } else {
                 String::new()
             };
-            area = area.push(
+            notices = notices.push(
                 text(format!("{status}{elapsed}"))
                     .size(12)
                     .color(colors.muted),
             );
         }
-        area.push(
+        let has_notices = model_menu_open
+            || c.error.is_some()
+            || c.needs_auth
+            || c.auth_url.is_some()
+            || show_status;
+        // Changes to connection and turn status must preserve the editor's widget state.
+        column![
+            container(notices).padding(iced::Padding {
+                bottom: if has_notices { 10. } else { 0. },
+                ..Default::default()
+            }),
             container(column![editor, controls].spacing(if tight { 6 } else { 8 }))
                 .padding(if tight { [8, 10] } else { [14, 16] })
                 .width(Fill)
                 .style(self.surface(10.)),
-        )
+        ]
         .into()
+    }
+
+    fn chat_needs_setup(&self) -> bool {
+        let core = &self.core;
+        core.transcript.messages.is_empty()
+            && core.approvals.is_empty()
+            && (!core.ready || core.needs_auth)
     }
 
     fn setup_view(&self) -> Element<'_, Message> {
@@ -2951,6 +3030,67 @@ impl App {
         .into()
     }
 
+    fn renderer_settings(&self) -> Element<'_, Message> {
+        let enabled = self.core.settings.gpu_acceleration;
+        let label = if cfg!(feature = "gpu") {
+            let shortcut = if cfg!(target_os = "macos") {
+                "Option+G"
+            } else {
+                "Alt+G"
+            };
+            format!(
+                "{} ({shortcut})",
+                self.label("GPU 가속", "GPU acceleration")
+            )
+        } else {
+            self.label("GPU 가속", "GPU acceleration").into()
+        };
+        let mut controls = column![
+            checkbox(enabled && cfg!(feature = "gpu"))
+                .label(label)
+                .text_size(14)
+                .on_toggle_maybe(
+                    cfg!(feature = "gpu").then_some(|_| Message::ToggleGpuAcceleration)
+                )
+        ]
+        .spacing(5);
+        if cfg!(feature = "gpu") {
+            #[cfg(feature = "gpu")]
+            if let Some(info) = iced_renderer::fallback::active_backend() {
+                controls = controls.push(
+                    text(format!(
+                        "{} · {} ({})",
+                        self.label("현재 렌더러", "Current renderer"),
+                        info.backend,
+                        info.adapter
+                    ))
+                    .size(12)
+                    .color(self.core.settings.theme.colors().muted),
+                );
+            }
+            if enabled != self.startup_gpu_acceleration {
+                controls = controls.push(
+                    text(self.label(
+                        "앱을 완전히 종료하고 다시 열면 적용됩니다.",
+                        "Quit and reopen the app to apply.",
+                    ))
+                    .size(12)
+                    .color(self.core.settings.theme.colors().muted),
+                );
+            }
+        } else {
+            controls = controls.push(
+                text(self.label(
+                    "GPU 렌더러가 포함된 빌드가 필요합니다.",
+                    "Requires a build with GPU support.",
+                ))
+                .size(12)
+                .color(self.core.settings.theme.colors().muted),
+            );
+        }
+        self.settings_row(self.label("렌더링", "Rendering"), controls)
+    }
+
     fn settings_view(&self) -> Element<'_, Message> {
         let c = &self.core;
         let language = if c.settings.language == Language::English {
@@ -2992,6 +3132,7 @@ impl App {
                 )
                 .width(240)
             ),
+            self.renderer_settings(),
             self.settings_row(
                 self.label("작업 알림", "Notifications"),
                 checkbox(c.settings.notifications)
@@ -3949,6 +4090,7 @@ mod tests {
             wake,
             window: window::Id::unique(),
             page: Page::Chat,
+            startup_gpu_acceleration: false,
             sidebar: true,
             sidebar_overlay: false,
             sidebar_dragging: false,
@@ -3975,6 +4117,40 @@ mod tests {
             booted: std::time::Instant::now(),
         }
     }
+    #[test]
+    fn oversized_paste_never_sends_the_previous_draft() {
+        let mut app = fixture();
+        app.core.ready = true;
+        app.core.prompt = "previous draft".into();
+        app.sync();
+        let oversized = std::sync::Arc::new("x".repeat(MAX_PROMPT_BYTES + 1));
+        let _ = app.update(Message::Compose(text_editor::Action::Edit(
+            text_editor::Edit::Paste(oversized),
+        )));
+        assert_eq!(app.composer.text(), app.core.prompt);
+        assert_eq!(app.core.prompt, "previous draft");
+        let _ = app.update(Message::Send);
+        assert_eq!(app.core.error.as_deref(), Some(PROMPT_TOO_LONG));
+        let _ = app.update(Message::Compose(text_editor::Action::Edit(
+            text_editor::Edit::Insert('x'),
+        )));
+        assert!(app.core.error.is_none());
+        assert_eq!(app.core.prompt, app.composer.text());
+    }
+
+    #[test]
+    fn gpu_preference_is_saved_for_the_next_launch() {
+        let mut app = fixture();
+        assert!(!app.core.settings.gpu_acceleration);
+        let _ = app.update(Message::ToggleGpuAcceleration);
+        assert!(!app.startup_gpu_acceleration);
+        let encoded = serde_json::to_value(&app.core.settings).unwrap();
+        let settings: Settings = serde_json::from_value(encoded).unwrap();
+        assert!(settings.gpu_acceleration);
+        let old_settings: Settings = serde_json::from_value(json!({})).unwrap();
+        assert!(!old_settings.gpu_acceleration);
+    }
+
     fn key(shift: bool, focused: bool) -> text_editor::KeyPress {
         text_editor::KeyPress {
             key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
@@ -4228,11 +4404,33 @@ mod tests {
             model: String::new(),
             effort: String::new(),
         });
-        let _ = app.update(Message::CancelQueued(None));
+        let _ = app.update(Message::CancelQueued(1));
         assert!(app.core.queued_job.is_none());
         assert_eq!(app.core.prompt, "new draft\n\nqueued");
         assert_eq!(app.composer.text(), app.core.prompt);
     }
+    #[test]
+    fn cancel_queued_targets_the_job_even_when_sessions_move() {
+        use crate::controller::{QueuedJob, Session};
+        let mut app = fixture();
+        for order in [9, 4] {
+            app.core.sessions.push(Session {
+                queued_job: Some(QueuedJob {
+                    order,
+                    prompt: format!("queued {order}"),
+                    model: String::new(),
+                    effort: String::new(),
+                }),
+                ..Default::default()
+            });
+        }
+        app.core.sessions.swap(0, 1);
+        let _ = app.update(Message::CancelQueued(9));
+        assert_eq!(app.core.sessions[0].queued_job.as_ref().unwrap().order, 4);
+        assert!(app.core.sessions[1].queued_job.is_none());
+        assert_eq!(app.core.sessions[1].prompt, "queued 9");
+    }
+
     #[test]
     fn raw_output_allows_selection_actions_but_cannot_be_edited() {
         let mut app = fixture();
@@ -4299,13 +4497,106 @@ mod tests {
     #[test]
     fn escape_closes_the_menu_before_leaving_the_current_page() {
         let mut app = fixture();
+        app.core.ready = true;
         app.page = Page::Settings;
         let _ = app.update(Message::Menu(Popup::Chat));
         let _ = app.update(Message::Dismiss);
         assert_eq!(app.popup, None);
         assert_eq!(app.page, Page::Settings);
-        let _ = app.update(Message::Dismiss);
+        assert_eq!(app.update(Message::Dismiss).units(), 1);
         assert_eq!(app.page, Page::Chat);
+    }
+
+    #[cfg(not(feature = "gpu"))]
+    #[test]
+    fn composer_stays_focused_when_chat_content_or_navigation_changes() {
+        use iced::advanced::{
+            layout,
+            widget::{Tree, operation},
+        };
+
+        fn focused(app: &App, tree: &mut Tree, renderer: &iced::Renderer, focus: bool) -> bool {
+            let mut view = app.view(app.window);
+            tree.diff(view.as_widget());
+            let bounds = iced::Size::new(app.logical_width(), app.logical_height());
+            let limits = layout::Limits::new(iced::Size::ZERO, bounds);
+            let node = view.as_widget_mut().layout(tree, renderer, &limits);
+            let layout = layout::Layout::new(&node);
+            if focus {
+                view.as_widget_mut().operate(
+                    tree,
+                    layout,
+                    renderer,
+                    &mut operation::focusable::focus::<()>(app.composer_id.clone()),
+                );
+            }
+            let mut query = operation::focusable::is_focused(app.composer_id.clone());
+            view.as_widget_mut().operate(
+                tree,
+                layout,
+                renderer,
+                &mut operation::black_box(&mut query),
+            );
+            matches!(
+                operation::Operation::finish(&query),
+                operation::Outcome::Some(true)
+            )
+        }
+
+        crate::typography::initialize();
+        let mut app = fixture();
+        app.core.ready = true;
+        let renderer = iced::Renderer::new(iced::Font::DEFAULT, iced::Pixels(14.));
+        let mut tree = Tree::new(app.view(app.window).as_widget());
+        assert!(focused(&app, &mut tree, &renderer, true));
+
+        app.core
+            .transcript
+            .put("m", "CODEX", "**응답**", false, false);
+        app.sync();
+        assert!(focused(&app, &mut tree, &renderer, false), "first message");
+
+        app.core.busy = true;
+        assert!(focused(&app, &mut tree, &renderer, false), "request starts");
+        app.core.busy = false;
+        assert!(
+            focused(&app, &mut tree, &renderer, false),
+            "request finishes"
+        );
+        let _ = app.update(Message::Menu(Popup::Model));
+        assert!(
+            focused(&app, &mut tree, &renderer, false),
+            "model menu opens"
+        );
+        let _ = app.update(Message::Dismiss);
+        assert!(
+            focused(&app, &mut tree, &renderer, false),
+            "model menu closes"
+        );
+
+        app.core.server_request(json!({"id":"q","method":"item/tool/requestUserInput","params":{"questions":[{"id":"q","question":"Continue?"}]}}));
+        assert!(
+            focused(&app, &mut tree, &renderer, false),
+            "incoming question"
+        );
+        app.core.approvals.clear();
+        assert!(
+            focused(&app, &mut tree, &renderer, false),
+            "dismissed question"
+        );
+
+        let _ = app.update(Message::Window(
+            app.window,
+            window::Event::Resized(iced::Size::new(570., 550.)),
+        ));
+        assert!(focused(&app, &mut tree, &renderer, false), "compact layout");
+        let _ = app.update(Message::Sidebar);
+        let _ = focused(&app, &mut tree, &renderer, false);
+        let _ = app.update(Message::Dismiss);
+        assert!(
+            focused(&app, &mut tree, &renderer, false),
+            "dismissed navigation overlay"
+        );
     }
 
     #[test]
